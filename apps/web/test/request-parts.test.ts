@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'vite';
 import type { Board, BoardQuestion, BoardTask, BoardTaskInput, BoardTaskState, PartsDigest } from '@kemiri/protocol';
 import { kanbanColumns, needsYouCount } from '../src/lib/kanban.js';
-import { partsChecklist, requestAttentionLink, requestPartPage, taskCanClose } from '../src/lib/request-parts.js';
+import { requestAttentionLink, requestPartPage, taskCanClose } from '../src/lib/request-parts.js';
 import { saveWithCloseChoice } from '../src/lib/task-close.js';
 import { attentionLaterTargets, laterChoices, laterDateLimit, questionLaterTarget, taskLaterTarget } from '../src/lib/attention-later.js';
 import { taskNeedsYou } from '../src/lib/task-details.js';
 import { taskFamilies, taskFamilyCount, taskFamilySections } from '../src/lib/task-families.js';
+import { workOnTask } from '../src/lib/task-part-rows.js';
 import { taskSections, type TaskRow } from '../src/lib/tasks.js';
 
 const at = '2026-01-08T14:02:00Z';
@@ -113,26 +114,6 @@ test('finished titles and links follow the digest even without archived task row
 		digest.parts.slice(0, 5).map(({ id, title }) => [id, title]));
 });
 
-const partProof = [{ partId: 'T3', images: 2, videos: 1, html: 0, files: 0 }];
-
-test('the real checklist renders digest order, checks, proof counts and more parts', async () => {
-	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true, ws: false }, logLevel: 'error' });
-	try {
-		const { default: PartsChecklist } = await vite.ssrLoadModule('/src/lib/components/task-view/PartsChecklist.svelte');
-		const { render } = await vite.ssrLoadModule('svelte/server');
-		const tasks = [task('T7', { live: { lines: [], planProgress: { done: 2, doing: 1, total: 4 } } })];
-		const html: string = render(PartsChecklist, { props: { tasks, digest, partProof, taskHref: href } }).body;
-		expect(html).toContain('2 of 4 plan steps done');
-		expect(html).toContain('5 of 7 done');
-		expect(html).toContain('2 images · 1 video');
-		expect(html).toContain('2 checks');
-		expect(html).toContain('…2 more parts');
-		expect(html.indexOf('href="/project?task=T6"')).toBeLessThan(html.indexOf('<details'));
-		expect(html.indexOf('href="/project?task=T7"')).toBeGreaterThan(html.indexOf('<details'));
-		expect(partsChecklist(digest, partProof)[0]?.summary).toBe('Result 1');
-	} finally { await vite.close(); }
-}, 20000);
-
 test('the part page names who closed it and never renders the review close control', async () => {
 	const root = { ...request, partsDigest: digest };
 	const checkedPage = requestPartPage(closedPart, root, true);
@@ -151,6 +132,7 @@ test('the part page names who closed it and never renders the review close contr
 					requestId:'request', projectId:'demo', threadId:'main', taskId:closedPart.id, status:'waiting',
 					argv:['/bin/echo','two words'], cwd:'/tmp', pins:[], reason:'Check the task', timeoutSeconds:10, expiresAt:at,
 				}] }, projectId: 'demo', derivedNotDone: [],
+				work: workOnTask({ task: shown, digest: undefined, tasks: [], partProof: [], projectWorkers: [], serverSendsWorkers: true }), viewTaskKey: shown.id, projectWorkers: [], questions: [], feedbackEntries: [],
 				decided: [], taskWorkers: [], artifacts: [], tasks: [root, shown], blockers: [], taskHref: href,
 				supportsLinks: false, ago: () => 'Just now', registerQuoteScope: () => undefined,
 			} } }).body;

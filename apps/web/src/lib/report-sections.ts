@@ -2,7 +2,6 @@ import { ReportBlocksSchema, type Artifact, type BoardTaskReport, type ReportBlo
 import { Marked, type Tokens } from 'marked';
 import { Check } from 'typebox/value';
 import { artifactVersions } from './artifact-versions.js';
-import { splitMedia } from './media-gallery.js';
 
 export type TaskReportSections = Pick<BoardTaskReport, ReportBlockSection | 'blocks'>;
 type ProofBlock = Extract<ReportBlock, { kind: 'proof' }>;
@@ -52,12 +51,6 @@ export function hasReportSection(report: Partial<TaskReportSections>, section: R
 export function hasTypedNext(report: TaskReportSections): boolean {
 	const next: unknown = report.blocks?.next;
 	return next != null && (!Array.isArray(next) || next.length > 0);
-}
-
-export function automaticReportProof(report: TaskReportSections, artifacts: readonly Artifact[]): Artifact[] {
-	const results = readReportSection(report, 'results');
-	const cited = new Set(results.kind === 'blocks' ? results.blocks.flatMap(block => block.kind === 'proof' ? [block.artifactRef.artifactId] : []) : []);
-	return splitMedia(artifacts).media.filter(artifact => !cited.has(artifact.id)).slice(0, 3);
 }
 
 /** A pinned version must never silently substitute latest. The feed is already project- and task-scoped. */

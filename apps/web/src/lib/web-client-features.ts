@@ -1,0 +1,27 @@
+/** What the web lists at hello. A server hides a feature, or refuses its requests, for a client that does not list it. */
+export const WEB_CLIENT_FEATURES: readonly string[] = [
+	'worker-model-fallback',
+	'worker-coordinator-model',
+	'pull-review-notes',
+	'pull-review-submit',
+	'pull-diffs',
+	'pull-requests',
+	'board-delta',
+	'request-attention',
+	'attention-later',
+	'request-digest',
+	'task-status-details',
+	'task-steps',
+	// The task page does not draw the watcher's lines, but its project setting (ReportAuditGroup) needs the feature.
+	'task-live-watcher',
+	'task-workers',
+	'coordinator-messages',
+	'chat-work',
+	'apps',
+	'usage-pause',
+	'answers',
+	'answers-work-and-tasks',
+	'answers-bulk-read',
+	'model-catalog-drift',
+	'relay-recovery',
+];

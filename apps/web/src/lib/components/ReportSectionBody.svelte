@@ -43,8 +43,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1em;
-		/* About 70 characters of prose in the app font, whose digits are wider than prose. */
-		max-inline-size: 34em;
+		max-inline-size: 42rem;
 		min-inline-size: 0;
 		line-height: var(--task-summary-line-height, 1.6);
 		overflow-wrap: anywhere;
@@ -60,6 +59,8 @@
 		padding: 0;
 		list-style: none;
 	}
+	.report-rows { list-style: disc; padding-inline-start: 1.1em; }
+	.report-rows > li::marker { color: var(--chat-fg-muted); }
 	.report-labeled-row {
 		display: grid;
 		grid-template-columns: minmax(0, 10em) minmax(0, 1fr);

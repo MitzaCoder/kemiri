@@ -3,4 +3,4 @@
 	let { model }: TaskViewDesignProps = $props();
 </script>
 
-<p>Classic: {model.task?.title}</p>
+<p>One page: {model.task?.title}</p>

@@ -212,3 +212,24 @@ test('ProjectBoard does not refetch archived tasks on normal live pushes, but re
 		} finally { store.stop(); }
 	} finally { await vite.close(); }
 }, 20000);
+
+test('the workers of a task stay after a save whose answer leaves them out', async () => {
+	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true, ws: false }, logLevel: 'error' });
+	try {
+		const { ProjectBoard } = await vite.ssrLoadModule('/src/lib/board.svelte.ts');
+		const workerCounts = { working: 1, quiet: 0, waiting: 0, failed: 0, finished: 0, stopped: 0, active: 1, total: 1 };
+		const workers: BoardTask['workers'] = [{ id: 'main:2', name: 'oven', threadId: 'main', conversationId: 2, title: 'Warm the oven', state: 'working' }];
+		const client = {
+			state: ready(['board', 'task-state', 'task-workers']), connected: true, onBoardState: () => () => {}, subscribe: () => () => {},
+			readBoard: async (): Promise<Board> => ({ tasks: [{ ...parent, workers, workerCounts }], questions: [] }),
+			saveBoardTask: async () => ({ ...parent, title: 'Open the bakery early', revision: 2 }),
+		};
+		const board = new ProjectBoard(client, 'bakery');
+		try {
+			await Promise.resolve();
+			const outcome = await board.saveTask({ title: 'Open the bakery early' }, { taskId: 'T1', expectedRevision: 1 });
+			expect(outcome.kind).toBe('saved');
+			expect(board.task('T1')).toMatchObject({ title: 'Open the bakery early', workers, workerCounts });
+		} finally { board.stop(); }
+	} finally { await vite.close(); }
+}, 20000);

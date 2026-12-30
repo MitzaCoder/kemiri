@@ -5776,14 +5776,14 @@ is where they talk.
 
 ### Web task view designs (T366)
 
-Classic is the default and only registered design. The task header's More → Task view picker and the
+One page (`one-page`) is the default and only registered design. The task header's More → Task view picker and the
 Settings → This device → Appearance picker appear only when the registry has more than one design.
 Both selectors use the same registry and store the choice in `localStorage` (`kemiri.task-view-design.v1`).
-Missing or unrecognized IDs, including the retired `route` ID, resolve to Classic. Switching redraws an
+Missing or unrecognized IDs, including the retired `route` and `classic` IDs, resolve to One page. Switching redraws an
 open sheet without reloading, and other tabs on the same origin follow the stored choice. The backend does
 not store either client's task view preference.
 
-Classic keeps a 52 px action bar above the scrolling task body (48 px at sheet widths up to 40 rem).
+One page keeps a 52 px action bar above the scrolling task body (48 px at sheet widths up to 40 rem).
 The single dialog heading starts the body, up to 24 px high in type and 60 rem wide. Opening focuses it without
 scrolling or activating a request preview. Tab starts at the bar. Once the bottom of the heading scrolls past
 that bar, an aria-hidden, single-line copy appears there. The goal, waiting and dependency details, references,
@@ -7387,18 +7387,13 @@ including work before the link. All workers have `task_progress`, but unassigned
 there are no earlier report writes to replay. New progress and the original reporter use the current link.
 A progress write racing a move fails rather than updating the wrong report.
 
-On web, a working task shows Live below Needs you and above What you get. Now appears only
-once, followed by So far in newest-first order, with all but three folded under Earlier.
-The web Live tests compile a single temporary Svelte server bundle for the Live block
-and its news settings. The tests render HTML synchronously without starting Vite or
-mounting browser effects.
-The shared minute clock supplies local ages. A device-local checkpoint per backend, project
-and task advances only while the sheet is open and the document is visible. The divider
-remembers where that visit started; new arrivals highlight once unless reduced motion is set.
-No notifications are sent. The same lines can be opened from the completed Activity row.
-Backends without the flag retain the previous view.
+On web, the task page has no Live block and shows no automatic trail lines (T865, "Workers and parts first" under Task
+sheet). They stay in the worker's transcript. An opened worker shows the results it reported itself, newest first,
+with the new ones marked. A device-local checkpoint per backend, project, task and worker advances only while that list
+is open and the document is visible; new arrivals highlight once unless reduced motion is set. The completed Activity
+row still opens to all lines of its run.
 
-On Android (T314), `TaskLive.kt` and `TaskLiveTrail.kt` (the testable logic) draw the same block in the task sheet
+On Android (T314), `TaskLive.kt` and `TaskLiveTrail.kt` (the testable logic) draw a Live block in the task sheet
 between Needs you and What you get. It shows only when the connection lists `task-live`, the task is `working` and
 `live` has lines; its Now is the state sentence (or the automatic activity), and it replaces the older Now lines and the
 Activity "Now" row. Lines of unknown kinds are skipped. Newest first: the newest three under "So far", the rest under a
@@ -7411,7 +7406,7 @@ none when the system animator scale is 0. Ages tick on the shared minute clock; 
 descriptions with kind, actor, age and text. Colours come only from the theme. The completed Work row opens to its
 lines in Activity, oldest first, like the web. Without the flag the Android sheet is unchanged.
 
-On both clients, the worker name in Live’s Now sentence and the Transcript link in its header
+On Android, the worker name in Live’s Now sentence and the Transcript link in its header
 open the existing worker chat in that worker’s owning thread. Now links only when the actor’s
 name, thread and conversation match a known worker. The header has a separate named link for
 each running worker on the task, even before that worker writes a trail line. The task’s Workers
@@ -7459,8 +7454,7 @@ other share a line. Adjacent checks, sends and ledger events coalesce in the sam
 window. Failed commands alone never add a line. The combined trail is capped at 30.
 The existing run-end fold keeps the facts and nonzero counters with the Activity
 row, never a pulse. A counters-only run leaves its legacy Activity unchanged.
-Web marks facts as Recorded, hides zero counters and omits the phase already shown
-in Now without removing it from the completed trail.
+Web marks facts as Recorded in the completed trail and hides zero counters.
 
 On Android (T316), a working task with `task-live` can show Live as soon as it has a
 supported line, a pulse, or a nonzero counter. Below Now, the pulse shows the server's
@@ -7507,8 +7501,7 @@ add trail lines. A changed `now` still records a phase. `show_task` and a read-o
 `task_progress` print the checklist and count. `task.live.plan` projects the run behind
 Now. The final checklist leaves Live when the run ends and folds into its Activity row
 even with no trail lines. The row label includes the count, and web opens to the saved
-checklist. In Live, web shows the checklist above So far; on phones, plans longer than
-three steps default to the current step and count, with the rest one tap away.
+checklist. The web task page shows a lone worker's plan open, and a bar with the current step for several workers.
 
 Worker `bash` takes an optional `intent` (no schema limit, so a long one never fails the call), without changing shell
 execution. The pulse prefers that prose to its fixed label, folds whitespace, removes
@@ -7823,7 +7816,8 @@ what the extra call drops, not what the generator might have written with differ
 
 ### Task watcher, live on web and Android (T319/T320, D107/D109)
 
-`task-live-watcher` requires `task-live`. Web and Android advertise it at hello; without it the server
+`task-live-watcher` requires `task-live`. Web and Android advertise it at hello (web only for the
+project setting; its task page draws no watcher lines); without it the server
 omits watcher project settings and rejects watcher requests. Existing clients skip the unrecognized
 `auto` kind. The watcher observes the same committed entries as the Live counters for task worker runs. Roughly 12 new tool entries or 120 seconds of activity can admit a
 pass; gaps longer than two minutes and idle clocks do not earn work. The three-minute floor applies
@@ -11282,12 +11276,39 @@ in that conversation. This is a display rule, not the outside-model approval cou
   anchor and sheet element, not on replacements of the task row. Board, report and timeline pushes and reconnects
   therefore do not replay the navigation while the reader is farther down the same task. The existing scroll
   container and its folded sections remain mounted; no scroll capture or restoration is needed for these updates.
-- **Frame and header.** The sheet still opens at the right, up to 74rem wide, and fills a phone. State in words is
-  the status menu label. The title and refs scroll below the action bar. A non-empty goal appears under the
-  title as quiet prose on `task-fields` backends. The title and refs wrap. There is no section navigation. The
-  reading column is at most 42rem; at 58rem of sheet width, About this task sits alongside it. On narrower sheets
-  About follows the record. Headings are small, body prose uses one size, and only Needs you has a tinted section
-  background. All colours come from the app's theme tokens.
+- **Frame and header.** The web sheet opens at the right, up to 74rem wide, and fills a phone. State in words is
+  the status menu label. The title and refs scroll below the action bar and wrap. All colours come from the app's theme
+  tokens.
+- **One page on the web (T865, stage 1 of T864).** `OnePageTaskView` is one column at every width, at most 52rem and
+  centred, with prose at most 42rem. There is no About column and no "What you get". Under the title stands one
+  sentence: the summary once finished, before that the goal in quiet text (and the summary, if both exist).
+  Needs you always follows directly and is the only tinted block. The order after it depends on the stage
+  (`taskPageStage` in `task-view/page-sections.ts`):
+  - `notStarted` (to do, no parts, workers or report): the whole request with Done when, then the details.
+  - `underWay`: workers and parts, Files, the report as "So far", Not done, Next, details.
+  - `finished` (review, waiting for you, done, dropped): Files, the report as "Result", Not done, Next, the parts, details.
+    Live work wins over a stored review status, but not over a closed one.
+  A task blocked by another shows that task's title, state and workers in an untinted block; it is tinted only when the
+  owner must act. The report gets the page's own heading only when it has no headings itself.
+- **Workers and parts first (T865, web).** `TaskWorkSection` is one list. The heading says how many workers are active on
+  how many parts, the line below it how many are working, quiet, waiting and failed. Numbers come from the server's
+  `workerCounts`. On servers without `task-workers`, `workOnTask` builds the same worker shape from `task.live`, the
+  parts' live runs and the project's workers; it then knows no quiet or waiting ones. Each row shows the title, why the worker
+  makes no progress (`workerReasonText`), the current step, plan progress and running time, or why a part waits.
+  A row opens to the plan, the running command, the results the worker reported, its proof and links to the part and the
+  chat. One worker without parts shows its plan open; several workers on one task get a row each. Rows never show internal
+  worker names, tool names, step counts or zero checks. Finished parts beyond six fold.
+  - Rows are ordered by each part's standing (active, failed, needs you, no worker, waiting, done, dropped) and then the
+    server's order. A plan tick or a new minute never moves a row.
+  - `rememberReadingPlace` measures `data-reading-block` elements before a row moves and restores the focused block
+    in view, such as a row the reader opened, or else the innermost first visible one. A block that moved itself does not
+    count. The focus stays too. It does nothing while the page stands at its top.
+  - A part that finishes lights up once and is announced politely; reduced motion leaves out the light.
+- **Details rows (T865, web).** Everything else is one closed row per topic with a fact beside its name: The request,
+  Checks, Code and delivery, Decided, Your notes, Linked tasks, Activity (with the messages to the coordinator), Time and
+  usage. Rows with nothing in them are not shown. Each row's open choice is kept per browser in `aiki.task-record.v2:<topic>`; Your notes starts
+  open while a note waits. Linked tasks leaves out the parts and, for a part, the request that the
+  header names. Copy to Answers, Move to coordinator and Show with linked tasks are in the header's More menu.
 - **Needs you.** Open questions and warnings that wait for the reader keep the shared `BoardQuestionCard`
   controls (choices, free text, Ask back, or Got it for a warning). Questions waiting on an agent stay readable
   outside the tint. Review uses legacy Next Markdown, if present, as its check steps; “It works: close the task” uses the
@@ -11299,27 +11320,27 @@ in that conversation. This is a display rule, not the outside-model approval cou
   to do” and the task appears in Needs you with a checklist icon, including in the graph and part progress. Web opts
   in through `hello.client.features`; Android keeps the server's review fallback until it opts in separately.
 - **Requests and parts (T459, web).** The web hello opts into `request-attention` and `request-digest`. With
-  the digest, a request shows a Parts checklist below the report summary and Results. It uses the server's order
-  and direct-part progress totals, and can expand beyond the first five entries. Each line shows the part's state,
-  one-line summary, check count and proof counts from `artifacts.list.partProof`. Links open the part's report.
+  the digest, a request lists its parts with their workers (see above). A finished part shows its one-line summary,
+  and its proof from `artifacts.list.partProof` once opened.
   The request's Not done shows derived drop reasons separately from written Results or Not done. Files includes
   part proof, with its contributing parts in the gallery caption, and Delivery groups changes by part. A part
-  links back to the request and shows its position in the checklist and who closed it, when known. It has no close
+  links back to the request and shows its position among the parts and who closed it, when known. It has no close
   action. Comment focuses its reply, and Reopen with a note sends the reason to the coordinator. The request's
   close choice still names only unfinished parts, not parts already checked or dropped. Older web and Android
   clients omit the new hello features, and web keeps the previous rendering against older backends.
 - **Question choices (T296).** When `hello.features` includes `task-fields`, shared question cards in the task
   sheet, Needs you lists and chat show choices as buttons with the label, optional effect and recommendation.
   Clicking sends only the label. One-line previews stay label-only, and questions without choices keep their chips.
-- **What you get, Not done and Next.** On `task-fields` backends, a non-empty Summary leads What you get and
-  failed checks are named there. A non-empty Not done section follows. On web and Android, the standalone
+- **Report, Not done and Next.** On `task-fields` backends, a non-empty Summary leads the report (on web it stands under
+  the title) and failed checks are named there. A non-empty Not done section follows. On web and Android, the standalone
   `ReportSection` owns the bodies of Summary, Results, Not done, Next and Your steps. Hosts own the section
-  headings, placement and scroll state. Typed sections show findings with headings,
+  headings, placement and scroll state. Typed sections show findings with headings on Android and as paragraphs with a bold start on web,
   setup pairs that stack on narrow screens, wrapping metrics, captioned proof and quiet cleanup rows.
   Adjacent risks use the same spacing as findings. Results labels each risk “Caveat”; Not done needs no row label.
-  A cited artifact replaces its automatic image/video thumbnail, including when a pinned version is unavailable.
-  The caption remains readable and Files stays the full inventory. At most three uncited automatic thumbnails show.
-  On web, cited proof and automatic previews take the full reading-column width at 16:9, without cropping
+  On Android a cited artifact replaces its automatic image/video thumbnail, including when a pinned version is
+  unavailable, and at most three uncited automatic thumbnails show. Web shows no automatic thumbnails, because Files
+  stands beside the report. The caption remains readable and Files stays the full inventory.
+  On web, cited proof takes the full reading-column width at 16:9, without cropping
   the image, video or HTML preview. Prose keeps its own line-length limit.
   The Markdown fallback shapes flat bullets, plain Not done lines and short, unambiguous `Label: value` runs on
   read. It keeps paragraphs, nested lists, numbered steps and other structured Markdown intact. Report prose is
@@ -11332,7 +11353,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
   appears once here; delivery activity can appear in About instead. Current reports have no freshness lines; a
   stale report gets one line with the existing request-update action.
 - **Task usage (D108 / T328).** On web, the task sheet reads lifetime usage on open, not on board pushes. When the
-  task or its subtasks have requests, a line below the report summarizes the API-priced value, the main available
+  task or its subtasks have requests, a line in the Time and usage row summarizes the API-priced value, the main available
   limit estimate and worker, thread and subtask counts. Opening it shows own and subtask costs, the subtask tree,
   subscription shares, separate API-key payments, worker and thread costs by model, and estimation notes. Old
   backends show no line. Board cards are unchanged.
@@ -11340,14 +11361,13 @@ in that conversation. This is a display rule, not the outside-model approval cou
   On web the board's note count can reveal the section, but only a pending timeline read shows Loading notes.
   An empty read shows No notes to show; a failed read shows its error. Addressed and dismissed entries start
   folded and can be reopened; active entries can be dismissed.
-- **Files.** On web and Android, tasks with artifacts have a section directly after What you get, outside
-  the record folds and the About column. The existing Files view shows HTML page cards, the media gallery
+- **Files.** On Android the section stands directly after What you get, on web where the stage puts it (see above). The existing Files view shows HTML page cards, the media gallery
   (including before/after comparison and tag editing), and rows for Markdown, text and other files.
-  In Classic on web the inline preview is capped to the available body height, leaving room for the gallery
+  On web the inline preview is capped to the available body height, leaving room for the gallery
   controls in short sheets. Full-screen media keeps its own layout. All open the existing viewers.
   The task feed requests all files linked to that task, without a date or
   type filter. The default project feed and explicit list limits still cap their results.
-- **The record.** The request comes first and starts open (D104). “Done when” renders flat semicolon- or
+- **The record.** On Android the request comes first and starts open (D104); web uses the details rows above. “Done when” renders flat semicolon- or
   newline-separated criteria as a list and retains existing Markdown lists. Checks follows when available on
   `task-fields` backends. Each check shows its pass/fail mark, name, and optional count and note. On web,
   Coordinator messages shows a count and links into the original chats. Checks, Decided, Coordinator messages,
@@ -11359,7 +11379,7 @@ in that conversation. This is a display rule, not the outside-model approval cou
   calls out block changes and view attachments, replacements and detachments separately from facts. The timeline keeps its
   kind filters, bounded event viewport, keyboard scrolling, local day separators and sort control. The web reading-direction choice remains in
   `aiki.timeline-order.v1`.
-- **About this task.** Shows available delivery and status facts, owner thread, titled task links with small IDs,
+- **About this task (Android; on web these facts are in the details rows).** Shows available delivery and status facts, owner thread, titled task links with small IDs,
   parts progress, full files (including the existing media viewer and tag controls), workers and task times.
   Header refs retain their existing status and link controls without a second refs list. Unresolved blockers shown
   in Needs you aren't repeated here. Task-reference previews and T273's green “this task” chip stay available,
@@ -11385,9 +11405,12 @@ in that conversation. This is a display rule, not the outside-model approval cou
   Sending goes to main with `taskId` and `keepDraft: true`; main still forwards to a holding thread. Composer
   clears/restores the task draft on success/failure and announces a successful send politely.
 
-Web code: `TaskSheet.svelte`, `TaskRecordFold.svelte`, `TaskReply.svelte`, `TaskFeedback.svelte`,
-`TaskRelations.svelte`, `TaskProof.svelte`, `lib/task-sheet.css` and `lib/task-details.ts`. The state, fold
-and acceptance rules are tested in `task-details.test.ts`.
+Web code: `TaskSheet.svelte`, `task-view/OnePageTaskView.svelte`, `TaskWorkSection.svelte`, `WorkRow.svelte`,
+`WorkerDetails.svelte`, `DetailsRow.svelte`, `TaskReply.svelte`, `TaskFeedback.svelte`, `TaskRelations.svelte`,
+`lib/task-workers.ts`, `lib/task-part-rows.ts`, `lib/task-view/`, `lib/task-sheet.css` and `lib/task-details.ts`.
+`task-page.test.ts` covers the order in each stage, counts, words, old reports and the reading place, and
+`task-details.test.ts` the state, details row and acceptance rules. `packages/server/scripts/task-page-demo.ts` serves
+made-up tasks in every state.
 
 **Web record (T298).** Decided pairs one decision and one answered question on the same task when the
 reason or decision explicitly cites the answer by question ID. It does not infer links from similar words,

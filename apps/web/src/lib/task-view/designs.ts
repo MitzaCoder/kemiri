@@ -1,5 +1,5 @@
 import type { Component, Snippet } from 'svelte';
-import ClassicTaskView from '#lib/components/task-view/ClassicTaskView.svelte';
+import OnePageTaskView from '#lib/components/task-view/OnePageTaskView.svelte';
 import type { TaskViewModel } from './model.svelte.js';
 
 export type TaskViewDesignProps = {
@@ -21,18 +21,18 @@ export type TaskViewDesign = {
 	sheetClass?: string;
 };
 
-export const CLASSIC_TASK_VIEW_DESIGN: TaskViewDesign = {
-	id: 'classic',
-	label: 'Classic',
-	description: "Today's task view",
-	component: ClassicTaskView,
+export const ONE_PAGE_TASK_VIEW_DESIGN: TaskViewDesign = {
+	id: 'one-page',
+	label: 'One page',
+	description: 'One column: what moves comes first',
+	component: OnePageTaskView,
 	sheetClass: 'sm:right-0 sm:left-auto sm:w-[min(74rem,calc(100vw-3rem))] sm:max-w-none sm:rounded-l-2xl',
 };
 
 export const TASK_VIEW_DESIGNS: readonly TaskViewDesign[] = [
-	CLASSIC_TASK_VIEW_DESIGN,
+	ONE_PAGE_TASK_VIEW_DESIGN,
 ];
 
 export function resolveTaskViewDesign(id: string | null): TaskViewDesign {
-	return TASK_VIEW_DESIGNS.find(design => design.id === id) ?? CLASSIC_TASK_VIEW_DESIGN;
+	return TASK_VIEW_DESIGNS.find(design => design.id === id) ?? ONE_PAGE_TASK_VIEW_DESIGN;
 }

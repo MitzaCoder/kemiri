@@ -41,7 +41,7 @@
 			</button>
 		{:else}
 			<button type="button" aria-expanded={expanded} aria-controls={contentId} onclick={() => expanded = !expanded}
-				class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-(--chat-surface-2)/70 focus-visible:outline-2 focus-visible:outline-(--chat-ring)">
+				class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-(--chat-surface-2)/70 focus-visible:outline-2 focus-visible:outline-(--accent-2)">
 				<ChevronRightIcon class="size-3.5 shrink-0 text-(--chat-fg-subtle) {expanded ? 'rotate-90' : ''}" aria-hidden="true" />
 				<span class="min-w-0 flex-1 text-xs">
 					<span class="block font-medium text-(--chat-fg-muted)">{summary.counts}</span>

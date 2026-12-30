@@ -1,4 +1,4 @@
-import type { BoardQuestion, BoardTask, BoardTaskState, PartProofCount, PartsDigest } from '@kemiri/protocol';
+import type { BoardQuestion, BoardTask } from '@kemiri/protocol';
 import { partTone } from './task-parts.js';
 import { taskStateLabel } from './task-state.js';
 import { firstLine, isSettled, type TaskRow } from './tasks.js';
@@ -48,25 +48,4 @@ export function requestPartPage(task: BoardTask | undefined, request: BoardTask 
 
 export function taskCanClose(partPage: ReturnType<typeof requestPartPage>): boolean {
 	return partPage === undefined;
-}
-
-export const PARTS_CHECKLIST_PREVIEW = 5;
-
-const labels: Record<BoardTaskState['kind'], string> = {
-	done: 'Done', dropped: 'Dropped', working: 'Working', answer_needed: 'Answer needed', steps_needed: 'Your steps',
-	failed: 'Failed', review: 'In review', clarifying: 'Clarifying', paused: 'Paused', blocked_by_task: 'Blocked', waiting_outside: 'Waiting', todo: 'To do',
-};
-
-export function partsChecklist(digest: PartsDigest, proof: readonly PartProofCount[]) {
-	const byPart = new Map(proof.map(counts => [counts.partId, counts]));
-	return digest.parts.map(part => {
-		const counts = byPart.get(part.id);
-		const proofLabels = (['images', 'videos', 'html', 'files'] as const).flatMap((kind, index) => {
-			const count = counts?.[kind] ?? 0;
-			const noun = ['image', 'video', 'page', 'file'][index];
-			return count ? [`${count} ${noun}${count === 1 ? '' : 's'}`] : [];
-		});
-		const checks = `${part.checks.total} ${part.checks.total === 1 ? 'check' : 'checks'}`;
-		return { ...part, summary: firstLine(part.summary, 200), label: labels[part.state], proofLabels, checks: part.checks.failed ? `${checks} · ${part.checks.failed} failed` : checks };
-	});
 }

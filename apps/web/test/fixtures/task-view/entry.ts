@@ -7,7 +7,7 @@ import SecondDesign from './SecondDesign.svelte';
 import AttentionAnchor from './AttentionAnchor.svelte';
 
 const registered = TASK_VIEW_DESIGNS.map(design => design.id + ': ' + design.label);
-const fallbacks = [null, 'unknown-design', 'route'].map(id => resolveTaskViewDesign(id).id);
+const fallbacks = [null, 'unknown-design', 'route', 'classic'].map(id => resolveTaskViewDesign(id).id);
 const testRegistry = TASK_VIEW_DESIGNS as TaskViewDesign[];
 testRegistry.push({ id: 'second', label: 'Second', description: 'Test-only view', component: SecondDesign });
 const target = document.querySelector('main')!;
@@ -18,7 +18,7 @@ const initial = target.textContent.trim();
 flushSync(() => taskViewDesignPreference.set('second'));
 const switched = target.textContent.trim();
 const persisted = localStorage.getItem(TASK_VIEW_DESIGN_STORAGE_KEY);
-flushSync(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_VIEW_DESIGN_STORAGE_KEY, newValue: 'classic' })));
+flushSync(() => window.dispatchEvent(new StorageEvent('storage', { key: TASK_VIEW_DESIGN_STORAGE_KEY, newValue: 'one-page' })));
 const otherTab = target.textContent.trim();
 const openSheetUnchanged = target === document.querySelector('main');
 const output = document.createElement('pre');

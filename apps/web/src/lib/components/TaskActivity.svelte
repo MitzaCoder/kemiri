@@ -9,18 +9,18 @@
 	import { timelineOrder } from '#lib/timeline-order.svelte.js';
 	import { timelineClock } from '#lib/timeline-groups.js';
 	import TaskSnapshotDetail from './TaskSnapshotDetail.svelte';
-	import TaskLivePlan from './TaskLivePlan.svelte';
+	import WorkerPlanSteps from './task-view/WorkerPlanSteps.svelte';
 	import TaskLiveLine from './TaskLiveLine.svelte';
-	import { visibleLiveLines, type LiveNewsActions } from '#lib/task-live.js';
+	import { activityMinute } from '#lib/activity-minute.js';
+	import { visibleLiveLines } from '#lib/task-live.js';
 
-	let { board, task, sources, loading, error, writerName, workerHref, taskHref, news }: {
+	let { board, task, sources, loading, error, writerName, workerHref, taskHref }: {
 		board: ProjectBoard | undefined;
 		task: BoardTask;
 		sources: Omit<Parameters<typeof taskActivityRows>[0], 'snapshots'>;
 		loading: boolean;
 		error: string | undefined;
 		writerName: (writer: BoardWriter) => string;
-		news?: LiveNewsActions;
 		workerHref: (id: string) => string | undefined;
 		taskHref: (id: string) => string;
 	} = $props();
@@ -80,9 +80,9 @@
 										{:else}
 											{#if row.fact && row.fact.endAt !== row.fact.at}<p class="text-xs text-(--chat-fg-muted)">Started {exactTime(row.fact.at)}</p>{/if}
 											{#if row.live}
-														{#if row.live.plan}<TaskLivePlan plan={row.live.plan} />{/if}
+												{#if row.live.plan}<WorkerPlanSteps plan={row.live.plan} />{/if}
 												<ul role="list" class="flex flex-col gap-1">
-													{#each visibleLiveLines(row.live.lines, !!news) as line (line.id)}<TaskLiveLine {line} {news} />{/each}
+													{#each visibleLiveLines(row.live.lines) as line (line.id)}<TaskLiveLine {line} now={$activityMinute} />{/each}
 												</ul>
 											{/if}
 											{#if row.detail || !row.live}<p>{activityText(row.detail || row.label)}</p>{/if}

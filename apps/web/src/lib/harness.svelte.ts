@@ -1,3 +1,4 @@
+import { WEB_CLIENT_FEATURES } from './web-client-features.js';
 import { sharedClient } from './pausable-backend.svelte.js';
 import { tick } from 'svelte';
 import { CoordinatorDeletions } from './coordinator-deletions.svelte.js';
@@ -261,7 +262,7 @@ export class BackendConnection {
 		this.client = new HarnessClient({
 			url: backendWebSocketUrl(config.url),
 			clientName: "aiki-web",
-			clientFeatures: ["worker-model-fallback", "worker-coordinator-model", "pull-review-notes", "pull-review-submit", "pull-diffs", "pull-requests", "board-delta", "request-attention", "attention-later", "request-digest", "task-status-details", "task-steps", "task-live-watcher", "coordinator-messages", "chat-work", "apps", "usage-pause", "answers", "answers-work-and-tasks", "answers-bulk-read", "model-catalog-drift", "relay-recovery"],
+			clientFeatures: WEB_CLIENT_FEATURES,
 			prepareHello: async () => {
 				this.#migrationRegistered = false;
 				try { return await this.#deviceAuth.prepare(); }

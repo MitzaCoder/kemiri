@@ -16,7 +16,7 @@
 		finally { opening = false; }
 	}
 </script>
-<button type="button" aria-label="{label}: {artifactTitle(artifact)}" disabled={opening} onclick={discuss} class="inline-flex min-h-7 items-center gap-1.5 rounded-md px-2 font-medium text-(--accent-2) hover:bg-(--chat-surface-2) {compact ? 'text-xs' : 'text-sm'}">
+<button type="button" aria-label="{label}: {artifactTitle(artifact)}" disabled={opening} onclick={discuss} class="inline-flex min-h-7 shrink-0 items-center whitespace-nowrap gap-1.5 rounded-md px-2 font-medium text-(--accent-2) hover:bg-(--chat-surface-2) {compact ? 'text-xs' : 'text-sm'}">
 	<MessageSquareIcon size={14} /> {label}
 </button>
 {#if problem}<span role="alert" class="text-xs text-(--chat-danger)">{problem}</span>{/if}

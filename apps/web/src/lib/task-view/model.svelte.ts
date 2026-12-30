@@ -6,7 +6,8 @@ import { page } from '$app/state';
 import { drillIntoTask } from '#lib/task-navigation.js';
 import { withChanges } from '#lib/code/project-changes.js';
 import { timelineGroupsSupported } from '#lib/timeline-groups.js';
-import { liveNewsWorkLogHref, type LiveNewsActions } from '#lib/task-live.js';
+import { workOnTask } from '#lib/task-part-rows.js';
+import { isActiveWorker, workersOnTask } from '#lib/task-workers.js';
 import { taskDecided } from '#lib/task-record.js';
 import { automaticTaskActivity, taskActivitySupported } from '#lib/task-activity.js';
 import { reportFreshnessEnabled } from '#lib/report-freshness.js';
@@ -169,15 +170,6 @@ export function createTaskViewModel(inputs: () => TaskViewInputs, getSheet: () =
 			? { text: activity.text, at: activity.since, activity } : undefined
 		: task.report.now.trim() ? { text: task.report.now, at: task.report.updatedAt ?? task.updatedAt } : undefined));
 	const taskLiveEnabled = $derived(backend.supports('task-live'));
-	const news = $derived<LiveNewsActions | undefined>(taskLiveEnabled && backend.supports('task-live-watcher') && task ? {
-		markWrong: async (lineId) => {
-			const response = await backend.client.request({ type: 'board.live.mark_wrong', projectId, taskId: task!.id, lineId });
-			if (response.type === 'error') throw new Error(response.error.message);
-		},
-		workLogHref: (line, entryId) => liveNewsWorkLogHref(backend.id, projectId, workers, line, entryId),
-	} : undefined);
-	const liveNow = $derived(task?.state?.runningWork ?? (taskLiveEnabled && task?.live && task.state?.kind === 'working'
-		? task.state.sentence ?? activity : undefined));
 	const supportsDelivery = $derived(backend.supports('task-delivery'));
 	const changesClient = $derived(backend.supports('project-changes') ? backend.client : undefined);
 	const supportsLinks = $derived(backend.supports('task-links'));
@@ -242,6 +234,8 @@ export function createTaskViewModel(inputs: () => TaskViewInputs, getSheet: () =
 	);
 	const artifacts = $derived(artifactFeed.current?.artifacts ?? []);
 	const partProof = $derived(artifactFeed.current?.partProof ?? []);
+	const serverSendsWorkers = $derived(backend.supports('task-workers'));
+	const work = $derived(task && workOnTask({ task, digest: taskDigest, tasks, partProof, projectWorkers: workers, serverSendsWorkers }));
 	const partTitles = $derived(new Map(taskDigest?.parts.map(part => [part.id, part.title])));
 	const partMembership = $derived(taskDigest?.parts.map(part => part.id).sort().join(','));
 	let lastPartMembership: { taskId: string | undefined; parts: string | undefined } | undefined;
@@ -358,8 +352,9 @@ export function createTaskViewModel(inputs: () => TaskViewInputs, getSheet: () =
 		workerTranscriptHref: (worker: WorkerSummary) => workerHref(worker),
 		get activity() { return activity; },
 		get now() { return now; },
-		get liveNow() { return liveNow; },
-		get news() { return news; },
+		/** Who works on the task, its parts and how many; undefined only without a task. */
+		get work() { return work; },
+		activeWorkersOn: (row: BoardTask) => workersOnTask(row, workers, serverSendsWorkers).filter(isActiveWorker).length,
 		get staleReport() { return staleReport; },
 		get taskFieldsEnabled() { return taskFieldsEnabled; },
 		get taskLiveEnabled() { return taskLiveEnabled; },

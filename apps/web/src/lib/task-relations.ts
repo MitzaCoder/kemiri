@@ -82,6 +82,18 @@ export function linkGroups(
 		.map((kind) => ({ kind, label: LINK_LABELS[kind], items: ids[kind].map((id) => linkTarget(id, tasks, archivedLinks)) }));
 }
 
+/** The groups the page still has to show: parts, the request and open blockers may already stand elsewhere on it. */
+export function linkGroupsNotShownElsewhere(
+	task: Parameters<typeof linkGroups>[0],
+	tasks: readonly TaskLike[],
+	archivedLinks: readonly BoardTaskBrief[],
+	shown: { parts: boolean; request: boolean; blockers: readonly string[] },
+): LinkGroup[] {
+	return linkGroups(task, tasks, archivedLinks)
+		.map((group) => (group.kind === "blockedBy" ? { ...group, items: group.items.filter((item) => !shown.blockers.includes(item.id)) } : group))
+		.filter((group) => group.items.length > 0 && !(shown.parts && group.kind === "subtasks") && !(shown.request && group.kind === "parent"));
+}
+
 /** Whether the task has any link at all. */
 export function hasLinks(task: Parameters<typeof linkGroups>[0]): boolean {
 	return linkGroups(task, []).length > 0;

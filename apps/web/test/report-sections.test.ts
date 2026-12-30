@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Artifact, ReportBlock, ReportBlocks } from '@kemiri/protocol';
-import { automaticReportProof, readReportSection, reportBlockGroups, reportProofArtifact, type TaskReportSections } from '../src/lib/report-sections.js';
+import { readReportSection, reportBlockGroups, reportProofArtifact, type TaskReportSections } from '../src/lib/report-sections.js';
 import { taskChanges } from '../src/lib/tasks.js';
 
 const outcome = { kind: 'outcome', text: 'The desk is ready.' } as const;
@@ -51,13 +51,10 @@ const newest = { id: 'replay~3', kind: 'image', version: 3 } as Artifact;
 const replay = { ...newest, id: 'replay', versions: [retained, newest], createdAt: '2026-01-01' };
 const other = { id: 'other', kind: 'video', createdAt: '2026-01-02' } as Artifact;
 
-test('replaces a cited automatic thumbnail without shrinking Files or substituting a pruned version', () => {
+test('a cited file is never replaced by another version', () => {
 	const artifacts = [replay, other];
-	expect(automaticReportProof({ ...report, blocks: { results: [proof] } }, artifacts)).toEqual([other]);
-	expect(artifacts).toHaveLength(2);
 	expect(reportProofArtifact(proof, artifacts)?.id).toBe('replay~2');
 	expect(reportProofArtifact(proof, [{ ...replay, versions: [newest] }])).toBeUndefined();
-	expect(automaticReportProof({ ...report, blocks: wireBlocks([proof, { kind: 'future' }]) }, artifacts)).toEqual([other, replay]);
 });
 
 const snapshot = (results: string, blocks?: ReportBlocks) => ({ title: 'Booking rehearsal', status: 'done' as const, report: { now: '', results, next: '', blocks } });

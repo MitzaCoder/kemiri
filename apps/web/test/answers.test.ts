@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { createServer } from 'vite';
 import { notificationUrl } from '@kemiri/client';
 import { LEGACY_HARNESS_FEATURES, type Answer, type BoardTask, type EntryRecord } from '@kemiri/protocol';
-import { answerFromUrl, answerPreview, answerRequests, answersByReply, answersSupported, answersBulkReadSupported, groupAnswers, hasUnreadAnswers, taskQuestionRow, scopedAnswerRows, visibleUnreadAnswerIds, markVisibleAnswersRead, undoMarkedAnswers, answerTaskPrefix, answerAskedQuestion } from '../src/lib/answers.ts';
+import { answerFromUrl, answerPreview, answerRequests, answersByReply, answersSupported, canCopyToAnswers, answersBulkReadSupported, groupAnswers, hasUnreadAnswers, taskQuestionRow, scopedAnswerRows, visibleUnreadAnswerIds, markVisibleAnswersRead, undoMarkedAnswers, answerTaskPrefix, answerAskedQuestion } from '../src/lib/answers.ts';
 import { visibleSidebarTabs } from '../src/lib/sidebar.ts';
 import { buildTranscript } from '../src/lib/transcript.ts';
 
@@ -107,11 +107,10 @@ test('pop-up and inbox reply links target the answer instead of the chat, but le
 });
 
 
-test('renders task questions, working and failed errands, and the closed request copy action', async () => {
+test('renders task questions, working and failed errands', async () => {
 	const vite = await createServer({ root: import.meta.dir + '/..', server: { middlewareMode: true }, logLevel: 'error' });
 	try {
 		const { default: AnswerListRow } = await vite.ssrLoadModule('/src/lib/components/answers/AnswerListRow.svelte');
-		const { default: CopyToAnswers } = await vite.ssrLoadModule('/src/lib/components/answers/CopyToAnswers.svelte');
 		const { render } = await vite.ssrLoadModule('svelte/server');
 		const at = '2026-11-11T10:00:00Z';
 		const rows = [
@@ -129,13 +128,14 @@ test('renders task questions, working and failed errands, and the closed request
 		expect(html).toContain('Working · menu-preview · 2 min');
 		expect(html).toContain('data-task-mascot-slot="working"');
 		expect(html).toContain('Worker failed · print-queue');
-		const copy = (status: string, parent: string | null = null, supported = true) => render(CopyToAnswers, {
-			props: { task: { id: 'T1', status, parent }, supported, copy: async () => 'A3' },
-		}).body;
-		for (const status of ['done', 'dropped']) expect(copy(status)).toContain('Copy to Answers');
-		for (const html of [copy('review'), copy('done', 'T2'), copy('done', null, false)]) expect(html).not.toContain('Copy to Answers');
 	} finally { await vite.close(); }
 }, 20_000);
+
+test('only a closed request can be copied, and only where the backend can', () => {
+	const canCopy = (status: BoardTask['status'], parent: string | null = null, supported = true) => canCopyToAnswers({ status, parent }, supported);
+	expect([canCopy('done'), canCopy('dropped')]).toEqual([true, true]);
+	expect([canCopy('review'), canCopy('done', 'T2'), canCopy('done', null, false)]).toEqual([false, false, false]);
+});
 
 test('copies a closed task through the Answers API', async () => {
 	const api = answerRequests({ request: (async request => {

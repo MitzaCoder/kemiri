@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { BoardQuestion, BoardReportCheck, BoardTask, BoardTaskStatus } from '@kemiri/protocol';
-import { acceptanceMarkdown, failedCheckLine, questionAnswers, readTaskRecordFold, saveTaskRecordFold, taskDetailFields, taskDetailState, taskNeedsYou, taskNextPlacement } from '../src/lib/task-details.js';
+import { acceptanceMarkdown, failedCheckLine, questionAnswers, readDetailsRowOpen, saveDetailsRowOpen, taskDetailFields, taskDetailState, taskNeedsYou, taskNextPlacement } from '../src/lib/task-details.js';
 
 const task = (status: BoardTaskStatus, blockedReason: string | null = null) => ({ id: 'T1', status, blockedReason });
 const question: BoardQuestion = {
@@ -116,48 +116,24 @@ describe('structured task fields', () => {
 	});
 });
 
-test('Files shows the full task feed without a disclosure after What you get', async () => {
-	const sheet = await Bun.file(new URL('../src/lib/components/task-view/ClassicTaskView.svelte', import.meta.url)).text();
-	const sections = sheet.slice(sheet.indexOf('aria-label="What you get"'), sheet.indexOf('aria-label="The record"'));
-	expect(sections).toMatch(/<section[^>]+aria-label="Files">\s*<h2[^>]*>Files[^<]*<\/h2>\s*<TaskFiles \{artifacts\}[^>]+onupdatetags=/);
-	const model = await Bun.file(new URL('../src/lib/task-view/model.svelte.ts', import.meta.url)).text();
-	expect(model).toContain('filter: { taskId } }');
-	expect(sheet.slice(sheet.indexOf('<aside class="task-about"'))).not.toContain('<TaskFiles');
-});
-
-describe('record folds', () => {
-	test('the request is the first record row and the only one open without a saved choice', async () => {
-		const sheet = await Bun.file(new URL('../src/lib/components/task-view/ClassicTaskView.svelte', import.meta.url)).text();
-		const record = sheet.slice(sheet.indexOf('<section aria-label="The record">'), sheet.indexOf('<aside class="task-about"'));
-		expect(Array.from(record.matchAll(/<TaskRecordFold row="(\w+)"/g), match => match[1])).toEqual(['request', 'checks', 'decided', 'coordinatorMessages', 'activity']);
-		const emptyStorage = { getItem: () => null, setItem: () => {} };
-		expect(readTaskRecordFold('request', emptyStorage)).toBe(true);
-		expect(readTaskRecordFold('checks', emptyStorage)).toBe(false);
-		expect(readTaskRecordFold('decided', emptyStorage)).toBe(false);
-		expect(readTaskRecordFold('coordinatorMessages', emptyStorage)).toBe(false);
-		expect(readTaskRecordFold('activity', emptyStorage)).toBe(false);
-	});
-
-	test('each row remembers its own choice', () => {
-		const saved = new Map<string, string>();
+describe('details rows', () => {
+	test('start closed, and each remembers its own choice', () => {
+		const saved = new Map<string, string>([['aiki.task-record.v1:request', 'open']]);
 		const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
-		saveTaskRecordFold('request', false, storage);
-		saveTaskRecordFold('activity', true, storage);
-		saveTaskRecordFold('coordinatorMessages', true, storage);
-		saveTaskRecordFold('checks', true, storage);
-		expect(readTaskRecordFold('request', storage)).toBe(false);
-		expect(readTaskRecordFold('checks', storage)).toBe(true);
-		expect(readTaskRecordFold('activity', storage)).toBe(true);
-		expect(readTaskRecordFold('coordinatorMessages', storage)).toBe(true);
-		expect(readTaskRecordFold('decided', storage)).toBe(false);
+		// The old page opened the request at first; that choice does not carry over.
+		expect(readDetailsRowOpen('request', storage)).toBe(false);
+		saveDetailsRowOpen('checks', true, storage);
+		saveDetailsRowOpen('activity', true, storage);
+		saveDetailsRowOpen('activity', false, storage);
+		expect(readDetailsRowOpen('checks', storage)).toBe(true);
+		expect(readDetailsRowOpen('activity', storage)).toBe(false);
 	});
 
-	test('bad or unavailable storage uses the defaults', () => {
-		const corrupt = { getItem: () => 'true', setItem: () => {} };
+	test('stay closed with bad or unavailable storage', () => {
 		const unavailable = { getItem: () => { throw new Error(); }, setItem: () => { throw new Error(); } };
-		expect(readTaskRecordFold('request', corrupt)).toBe(true);
-		expect(readTaskRecordFold('activity', unavailable)).toBe(false);
-		expect(() => saveTaskRecordFold('activity', true, unavailable)).not.toThrow();
+		expect(readDetailsRowOpen('request', { getItem: () => 'true', setItem: () => {} })).toBe(false);
+		expect(readDetailsRowOpen('activity', unavailable)).toBe(false);
+		expect(() => saveDetailsRowOpen('activity', true, unavailable)).not.toThrow();
 	});
 });
 

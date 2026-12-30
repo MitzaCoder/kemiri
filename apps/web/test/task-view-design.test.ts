@@ -26,8 +26,8 @@ beforeAll(async () => {
 		entrypoints: [entry], target: 'browser', tsconfig: join(root, 'tsconfig.json'),
 		plugins: [{ name: 'task-view-test', setup(build) {
 			// Exercise the actual registry and reactive preference without the full application component tree.
-			build.onResolve({ filter: /^#lib\/components\/task-view\/ClassicTaskView\.svelte$/ }, () => ({
-				path: join(root, 'test/fixtures/task-view/ClassicFixture.svelte'),
+			build.onResolve({ filter: /^#lib\/components\/task-view\/OnePageTaskView\.svelte$/ }, () => ({
+				path: join(root, 'test/fixtures/task-view/OnePageFixture.svelte'),
 			}));
 			build.onLoad({ filter: /\.svelte$/ }, async ({ path: filename }) => ({
 				contents: compile(await Bun.file(filename).text(), { filename, generate: 'client' }).js.code, loader: 'js',
@@ -47,16 +47,16 @@ beforeAll(async () => {
 
 afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
-test('Classic is the only registered design and missing, unknown or retired IDs fall back to it', () => {
-	expect(result.registered).toEqual(['classic: Classic']);
-	expect(result.fallbacks).toEqual(['classic', 'classic', 'classic']);
-	expect(result.initial).toBe('Classic: An example task');
+test('One page is the only registered design and missing, unknown or retired IDs fall back to it', () => {
+	expect(result.registered).toEqual(['one-page: One page']);
+	expect(result.fallbacks).toEqual(['one-page', 'one-page', 'one-page', 'one-page']);
+	expect(result.initial).toBe('One page: An example task');
 });
 
 test('switching redraws the same open sheet and saves the choice', () => {
 	expect(result.switched).toBe('Second: An example task');
 	expect(result.persisted).toBe('second');
-	expect(result.otherTab).toBe('Classic: An example task');
+	expect(result.otherTab).toBe('One page: An example task');
 	expect(result.openSheetUnchanged).toBe(true);
 });
 

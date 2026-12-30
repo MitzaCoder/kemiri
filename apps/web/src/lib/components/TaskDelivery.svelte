@@ -54,7 +54,6 @@
 </script>
 
 <section aria-label="Delivery" data-task-delivery>
-	<h3 class="task-detail-heading mb-2">Delivery</h3>
 	<ol role="list" class="flex flex-col gap-1 text-sm">
 		<li class="delivery-step"><CheckIcon class="size-4 shrink-0 text-(--chat-success)" aria-hidden="true" /><span>Built <span class="delivery-detail">{count} {count === 1 ? 'commit' : 'commits'}</span></span></li>
 		<li class="delivery-step">

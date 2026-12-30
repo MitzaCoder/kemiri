@@ -205,7 +205,9 @@ export class ProjectBoard {
 				save: (input, options) => this.#client.saveBoardTask(this.projectId, input, options),
 			});
 			if (outcome.kind === 'saved') {
-				outcome.task = taskWithStateSupport(outcome.task, this.stateEnabled, this.partsEnabled);
+				// The answer to a save leaves the workers out; the next board update brings them.
+				const { workers, workerCounts } = this.task(outcome.task.id) ?? {};
+				outcome.task = taskWithStateSupport({ ...(workers ? { workers } : {}), ...(workerCounts ? { workerCounts } : {}), ...outcome.task }, this.stateEnabled, this.partsEnabled);
 				if (!this.#stopped) this.#upsertTask(outcome.task);
 			}
 			return outcome;

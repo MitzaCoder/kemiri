@@ -60,24 +60,22 @@ export function questionAnswers(question: Pick<BoardQuestion, 'kind' | 'choices'
 	return { kind: 'options', options: question.kind === 'warning' ? [] : question.options } as const;
 }
 
-const recordFoldDefaults = { checks: false, request: true, decided: false, coordinatorMessages: false, activity: false } as const;
-export type TaskRecordRow = keyof typeof recordFoldDefaults;
+export type DetailsRowTopic = 'request' | 'checks' | 'delivery' | 'decided' | 'notes' | 'links' | 'activity' | 'usage';
 
-type FoldStorage = Pick<Storage, 'getItem' | 'setItem'>;
-const foldKey = (row: TaskRecordRow) => `aiki.task-record.v1:${row}`;
+type RowStorage = Pick<Storage, 'getItem' | 'setItem'>;
+// v2: the old page opened the request at first, so its saved choices do not fit rows that all start closed.
+const openRowKey = (topic: DetailsRowTopic) => `aiki.task-record.v2:${topic}`;
 
-export function readTaskRecordFold(row: TaskRecordRow, storage?: FoldStorage): boolean {
+export function readDetailsRowOpen(topic: DetailsRowTopic, storage?: RowStorage): boolean {
 	try {
-		const saved = (storage ?? globalThis.localStorage)?.getItem(foldKey(row));
-		if (saved === 'open' || saved === 'closed') return saved === 'open';
-	} catch { /* Storage may be unavailable. */ }
-	return recordFoldDefaults[row];
+		return (storage ?? globalThis.localStorage)?.getItem(openRowKey(topic)) === 'open';
+	} catch { return false; /* Storage may be unavailable. */ }
 }
 
-export function saveTaskRecordFold(row: TaskRecordRow, open: boolean, storage?: FoldStorage): void {
+export function saveDetailsRowOpen(topic: DetailsRowTopic, open: boolean, storage?: RowStorage): void {
 	try {
-		(storage ?? globalThis.localStorage)?.setItem(foldKey(row), open ? 'open' : 'closed');
-	} catch { /* The fold still works in this view. */ }
+		(storage ?? globalThis.localStorage)?.setItem(openRowKey(topic), open ? 'open' : 'closed');
+	} catch { /* The row still works in this view. */ }
 }
 
 /** Use a list for flat criteria separated by semicolons or newlines; preserve existing Markdown blocks. */

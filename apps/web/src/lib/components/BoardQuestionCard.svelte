@@ -145,7 +145,7 @@
 					<button
 						type="button"
 						disabled={busy}
-						class="flex min-h-11 w-full flex-col justify-center gap-0.5 rounded-lg border px-3 py-2 text-left text-sm leading-snug [overflow-wrap:anywhere] transition-colors hover:border-(--accent-2) hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--chat-ring) disabled:opacity-50 {choice.recommended ? 'border-(--accent-2) bg-(--accent-2)/10' : 'border-(--chat-border-strong) bg-(--chat-surface)'}"
+						class="flex min-h-11 w-full flex-col justify-center gap-0.5 rounded-lg border px-3 py-2 text-left text-sm leading-snug [overflow-wrap:anywhere] transition-colors hover:border-(--accent-2) hover:bg-(--chat-surface-2) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent-2) disabled:opacity-50 {choice.recommended ? 'border-(--accent-2) bg-(--accent-2)/10' : 'border-(--chat-border-strong) bg-(--chat-surface)'}"
 						onclick={() => send(choice.label)}
 					>
 						<span class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
