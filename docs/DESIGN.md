@@ -10512,7 +10512,7 @@ tests on both sides; the design study is the "Glance" page chosen over the X-ray
   (size, copy, a monospace viewer).
 - **Context stats (feature `context-stats`).** `ConversationContext.stats`, optional, is built beside `usage`.
   The counters come from the scan that already counts summaries and cache misses (`ContextUsageReader`, read
-  incrementally and kept per conversation): the first entry's time, model answers, tool calls and the five most called
+  incrementally and kept per conversation; overlapping readers take turns, so an entry is counted once): the first entry's time, model answers, tool calls and the five most called
   tools, `worker_spawn` calls as workers started, messages and tool calls since the last summary, every summary's
   time, and what the cache saved (cache-read tokens times the model's input price minus its cache-read price, from
   the catalogue; null while no priced model answered). `stats.activity` is one read of the request log

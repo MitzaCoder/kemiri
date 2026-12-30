@@ -56,6 +56,7 @@ import {
 import { isBuilder, type Coordinators } from "./coordinators.ts";
 import { errorMessage } from "./errors.ts";
 import { type BoardState, BoardDoc, summaryBoardView } from "./board.ts";
+import { eventLoopTurn } from "./event-loop.ts";
 
 /** The extension's name; workers remove it, so a worker transcript compacts the way pi-durable does. */
 export const COMPACTION_EXTENSION = "coordinator-compaction";
@@ -574,6 +575,7 @@ export class ContextUsageReader {
 	readonly #models: Models;
 	readonly #settings: () => CompactionSettings | undefined;
 	readonly #counts = new Map<number, CompactionCount>();
+	readonly #counting = new Map<number, Promise<CompactionCount>>();
 
 	constructor(options: { models: Models; settings: () => CompactionSettings | undefined }) {
 		this.#models = options.models;
@@ -633,8 +635,24 @@ export class ContextUsageReader {
 		};
 	}
 
-	/** The conversation's summary count, reading only entries appended since the last look. */
-	async #count(conversation: Conversation, newestEntryId: number | undefined, context: Context): Promise<CompactionCount> {
+	/**
+	 * The conversation's summary count. Readers of one conversation take turns: the counters are added to in place, so two
+	 * scans at once would count the same new entries twice, and the second reader nearly always finds nothing left to read.
+	 */
+	#count(conversation: Conversation, newestEntryId: number | undefined, context: Context): Promise<CompactionCount> {
+		const previous = this.#counting.get(conversation.id);
+		const scan = (): Promise<CompactionCount> => this.#scan(conversation, newestEntryId, context);
+		const run = previous === undefined ? scan() : previous.then(scan, scan);
+		this.#counting.set(conversation.id, run);
+		const done = (): void => {
+			if (this.#counting.get(conversation.id) === run) this.#counting.delete(conversation.id);
+		};
+		run.then(done, done);
+		return run;
+	}
+
+	/** Read only the entries appended since the last look, letting other work run between pages: a first scan is long. */
+	async #scan(conversation: Conversation, newestEntryId: number | undefined, context: Context): Promise<CompactionCount> {
 		const cached = this.#counts.get(conversation.id);
 		if (cached !== undefined && (newestEntryId === undefined || newestEntryId <= cached.newestEntryId)) return cached;
 		let count: CompactionCount = cached ?? {
@@ -692,6 +710,7 @@ export class ContextUsageReader {
 			}
 			if (page.next === undefined) break;
 			cursor = page.next;
+			await eventLoopTurn();
 		}
 		this.#counts.set(conversation.id, count);
 		return count;

@@ -407,6 +407,31 @@ describe("context usage", () => {
 		expect(stats.savedByCache).toBeNull();
 	});
 
+	it("counts an entry once when readers overlap, and lets other work run between pages", async () => {
+		const stored = [1, 2, 3].map(id => ({ id, kind: "pi.user", model: [{ role: "user", timestamp: id * 1_000, content: [] }] }));
+		const read: number[] = [];
+		const conversation = {
+			id: 9,
+			entries: async (query: { minEntryId: number }, _limit: number, cursor?: number) => {
+				const next = stored.filter(entry => entry.id >= (cursor ?? query.minEntryId));
+				read.push(...next.slice(0, 1).map(entry => entry.id));
+				return { items: next.slice(0, 1), next: next[1]?.id };
+			},
+		} as unknown as Parameters<ContextUsageReader["read"]>[0]["conversation"];
+		const reader = new ContextUsageReader({ models: (await setup()).models, settings: () => undefined });
+		const look = (newestEntryId: number) => reader.read({ conversation, model: undefined, messages: [], live: undefined, newestEntryId });
+		let readWhenOthersRan: number | undefined;
+		setImmediate(() => { readWhenOthersRan = read.length; });
+		await Promise.all([look(3), look(3)]);
+		expect(readWhenOthersRan).toBeLessThan(3);
+		expect(read).toEqual([1, 2, 3]);
+		expect(reader.stats(9)?.messagesSinceSummary).toBe(3);
+		stored.push(...[4, 5].map(id => ({ ...stored[0]!, id })));
+		await Promise.all([look(5), look(5), look(5)]);
+		expect(read).toEqual([1, 2, 3, 4, 5]);
+		expect(reader.stats(9)?.messagesSinceSummary).toBe(5);
+	});
+
 	it("counts misses from the entries appended since the last read, and tells the unexplained ones apart", async () => {
 		const reply = (at: number, cacheRead: number, cacheWrite: number) => ({
 			role: "assistant",
