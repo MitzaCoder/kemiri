@@ -54,7 +54,15 @@ data class TranscriptScope(
     val peerMessages: Map<String, io.github.mitzacoder.kemiri.protocol.ThreadsMessagesResponseMessagesItem> = emptyMap(),
     val projectWorkerModels: List<WorkerModel>? = null,
     val savedReplies: Map<Long, String> = emptyMap(),
-)
+    /** Artifacts that a page card in this chat shows, so a job's file strip leaves them out. Null while that is not known yet. */
+    val cardArtifacts: Set<String>? = emptySet(),
+) {
+    val stripArtifacts: List<Artifact> by lazy(LazyThreadSafetyMode.NONE) {
+        // A page that shows in the strip first and then moves to its card would make the chat jump.
+        if (cardArtifacts?.isEmpty() == true) artifacts
+        else artifacts.filter { if (cardArtifacts == null) !isHtmlArtifact(it.name, it.mimeType) else it.id !in cardArtifacts }
+    }
+}
 
 @Composable private fun ToolDestination(part: ChatPart, context: ProjectScreenContext) {
     val tab = when {
@@ -182,7 +190,7 @@ private const val ORB_MIN_WIDTH_DP = 640
                 scope.peerMessages[first.peerMessageId]?.let { io.github.mitzacoder.kemiri.features.coordinators.CoordinatorMessageCard(context, it, scope.threads, context.route.threadId ?: "main") }
             }
             first.kind == "cacheWarm" -> CacheWarmLine(first)
-            first.kind == "notice" -> injectedInput(first)?.let { InjectedLine(first,it,scope.context,scope.workers,scope.threads,scope.artifacts) } ?: TurnNotice(first)
+            first.kind == "notice" -> injectedInput(first)?.let { InjectedLine(first,it,scope.context,scope.workers,scope.threads,scope.stripArtifacts) } ?: TurnNotice(first)
             first.kind == "thinking" -> ThinkingCard(row)
             row.isSteps -> StepsRow(row,scope)
             first.kind == "tool" && first.name in codingTools -> CompactCodingCard(row, scope)
@@ -224,7 +232,7 @@ private const val ORB_MIN_WIDTH_DP = 640
                 inspect = if (inspect) ({ context.navigate(Destination.Inspector(chat)) }) else null) { context.navigate(chat) }
         }
         runApprovalQuestionId(part) != null -> GenericToolCard(part, scope)
-        part.name.startsWith("thread_") -> ThreadToolCard(part,scope.threads.find { it.id == threadCallId(part) },context,scope.artifacts)
+        part.name.startsWith("thread_") -> ThreadToolCard(part,scope.threads.find { it.id == threadCallId(part) },context,scope.stripArtifacts)
         publishedApp != null && apps != null -> io.github.mitzacoder.kemiri.features.apps.AppPublishCard(publishedApp, apps)
         part.name == "artifact_save" -> ArtifactCallCard(part,context,scope.artifacts)
         part.name == "codemode" -> CodeModeCard(part, scope)

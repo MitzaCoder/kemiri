@@ -6,37 +6,39 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-class CleanTranscriptTest {
-    private fun rows(item: JsonObject): List<ChatRow> {
-        val key = item.s("key")
-        val kind = item.s("kind")
-        if (kind == "turn") {
-            val parts = item["parts"].objects().map { p ->
-                val type = p.s("type")
-                if (type in setOf("error", "stopped")) ChatPart("$key-end", "notice", status = type)
-                else ChatPart("$key:${p.s("key")}", type, p.s("text"), p.s("name"), if (p.s("isError") == "true") "error" else p.s("status"), arguments = p["arguments"], sourceEntryId = p["answerId"]?.let { 42L })
-            }
-            val rows = groupParts(parts)
-            return rows.mapIndexed { index, row -> row.copy(key = "$key:$index", turn = if (index == rows.lastIndex) TurnMeta() else null) }
+/** The rows of one transcript item in `fixtures/clean-chat.json` and `fixtures/chat-page-rows.json`. */
+internal fun fixtureRows(item: JsonObject): List<ChatRow> {
+    val key = item.s("key")
+    val kind = item.s("kind")
+    if (kind == "turn") {
+        val parts = item["parts"].objects().map { p ->
+            val type = p.s("type")
+            if (type in setOf("error", "stopped")) ChatPart("$key-end", "notice", status = type)
+            else ChatPart("$key:${p.s("key")}", type, p.s("text"), p.s("name"), if (p.s("isError") == "true") "error" else p.s("status"), arguments = p["arguments"], sourceEntryId = p["answerId"]?.let { 42L })
         }
-        val text = when (kind) {
-            "checkin" -> "[check-in]\n${item.s("body")}"
-            "board" -> "[board] ${item.s("summary")}"
-            "report" -> if (item.s("ok") == "true") "[worker ${item.s("workerId")} reported]" else "[worker ${item.s("workerId")} failed: unavailable]"
-            "thread" -> "[thread ${item.s("threadId")} ${item.getValue("notice").jsonObject.s("kind")}]"
-            else -> item.s("text")
-        }
-        val type = when (kind) {
-            "checkin", "board", "report", "thread" -> "notice"
-            "threadMessage" -> "peerMessage"
-            else -> kind
-        }
-        return listOf(ChatRow(key, listOf(ChatPart(key, type, text, timestamp = item.s("timestamp").toLongOrNull(), peerMessageId = item["message"].obj()?.s("id")))))
+        val rows = groupParts(parts)
+        return rows.mapIndexed { index, row -> row.copy(key = "$key:$index", turn = if (index == rows.lastIndex) TurnMeta(timestamp = item.s("timestamp").toLongOrNull()) else null) }
     }
+    val text = when (kind) {
+        "checkin" -> "[check-in]\n${item.s("body")}"
+        "board" -> "[board] ${item.s("summary")}"
+        "report" -> if (item.s("ok") == "true") "[worker ${item.s("workerId")} reported]" else "[worker ${item.s("workerId")} failed: unavailable]"
+        "thread" -> "[thread ${item.s("threadId")} ${item.getValue("notice").jsonObject.s("kind")}]"
+        else -> item.s("text")
+    }
+    val type = when (kind) {
+        "checkin", "board", "report", "thread" -> "notice"
+        "threadMessage" -> "peerMessage"
+        else -> kind
+    }
+    return listOf(ChatRow(key, listOf(ChatPart(key, type, text, timestamp = item.s("timestamp").toLongOrNull(), peerMessageId = item["message"].obj()?.s("id")))))
+}
 
+class CleanTranscriptTest {
     private fun keys(rows: List<ChatRow>) = JsonArray(rows.map { JsonPrimitive(it.key.substringBefore(':')) }.distinct())
     private fun describe(row: CleanRow): JsonElement = when (row) {
         is CleanRow.Original -> JsonPrimitive(row.row.key)
+        is CleanRow.Pages -> JsonPrimitive(row.card.key)
         is ActivityFold -> buildJsonObject {
             put("fold", row.headline.row.key)
             put("groups", JsonArray(row.groups.map { keys(it.rows) }))
@@ -85,7 +87,7 @@ class CleanTranscriptTest {
         for (case in cases.map { it.jsonObject }) {
             val items = case["items"].objects()
             val peers = items.mapNotNull { it["message"] }.map { Json.decodeFromJsonElement<ThreadsMessagesResponseMessagesItem>(it) }.associateBy { it.id }
-            val output = cleanTranscript(items.flatMap(::rows), peers, case.s("viewing").ifEmpty { "main" }, case.s("running") == "true", saved = setOf(42L))
+            val output = cleanTranscript(items.flatMap(::fixtureRows), peers, case.s("viewing").ifEmpty { "main" }, case.s("running") == "true", saved = setOf(42L))
             assertEquals(case.s("name"), case["expected"], JsonArray(output.map(::describe)))
             case["shown"]?.let { shown ->
                 val texts = output.filterIsInstance<CleanRow.Reply>().map { visibleReplyText(it.rows) }

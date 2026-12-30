@@ -8,6 +8,7 @@ internal sealed interface CleanRow {
     data class Reply(val rows: List<ChatRow>, val before: List<ChatRow>) : CleanRow
     data class Work(val rows: List<ChatRow>) : CleanRow
     data class Working(val steps: Int, val status: String, val rows: List<ChatRow>) : CleanRow
+    data class Pages(val card: ChatPageCard) : CleanRow
 }
 
 internal enum class ActivityKind { Check, Board, Incoming, Report }

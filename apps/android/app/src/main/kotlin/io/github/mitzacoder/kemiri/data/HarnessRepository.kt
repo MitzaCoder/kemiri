@@ -101,6 +101,8 @@ class BackendSession(val config: BackendConfig, val client: HarnessClient,
     internal fun overview(projectId: String) = projectOverviews.computeIfAbsent(projectId) { ProjectOverview(client, it, scope) }
     private val projectThreads = java.util.concurrent.ConcurrentHashMap<String, ProjectListStore<ProjectThreadList>>()
     internal fun threads(projectId: String) = projectThreads.computeIfAbsent(projectId) { ProjectThreads(client, it, scope) }
+    /** The pages each chat shows as cards, for every chat that asked. */
+    internal val chatPages = ChatPagesStore(client, scope)
     private val projectWorkers = java.util.concurrent.ConcurrentHashMap<String, ProjectListStore<ProjectWorkerList>>()
     internal fun workers(projectId: String) = projectWorkers.computeIfAbsent(projectId) { ProjectWorkers(client, it, scope) }
     private val answerCatalogues = java.util.concurrent.ConcurrentHashMap<String, ProjectAnswers>()

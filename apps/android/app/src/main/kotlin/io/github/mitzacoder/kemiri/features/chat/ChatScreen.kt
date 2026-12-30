@@ -319,20 +319,6 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val clean = cleanPreference
     val expanded = remember(watch, transcriptHighlight) { mutableStateMapOf<String, Boolean>() }
     val toggle: (Disclosure) -> Unit = { expanded[it.key] = !it.open }
-    val projection = if (clean) {
-        val target = remember(originalRows, transcriptHighlight) {
-            transcriptHighlight?.let { originalRows.getOrNull(highlightIndex(originalRows, it))?.key }
-        }
-        val items = remember(originalRows, messages, coordinatorId, busy, savedReplies) {
-            cleanTranscript(originalRows, messages, coordinatorId, busy, savedReplies.keys)
-        }
-        remember(items, expanded.toMap(), target) { CleanTranscriptList(items, expanded, target) }
-    } else null
-    val rows = projection?.rows ?: remember(originalRows, savedReplies) { advancedTranscript(originalRows, savedReplies.keys) }
-    val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
-    val titlesBefore = remember(originalRows,workers) { workerTitlesBeforeSend(originalRows,workers) }
-    val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
-    val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
     val failedSend = remember(pending, submitting, files, images, retryMatches, resends.lastAttempt.value) {
         pending?.takeUnless { submitting }?.let { admission ->
             resends.lastAttempt.value?.takeIf { it.admission.requestId == admission.requestId }
@@ -344,6 +330,47 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
         waitingMessages(state.view?.queued, state.entries, resends.local.values.toList(),
             resends.withdrawn.values.toList(), failedSend, resends.dismissed.keys)
     }
+    // Cards of pages made for the owner. The list is asked for only once the transcript is on screen, and stays with the backend.
+    val pageChat = if (context.route.workerId == null && connection.supports(HarnessFeature.CHAT_PAGES)) context.backend.chatPages.chat(projectId, coordinatorId) else null
+    val rowTimes = remember(originalRows, messages, pageChat != null) { if (pageChat == null) emptyMap() else rowTimesByKey(originalRows, messages) }
+    val oldestRow = rowTimes.values.firstOrNull()
+    LaunchedEffect(pageChat, oldestRow, firstPageLoaded, connection.status, connection.generation) {
+        if (pageChat == null || !firstPageLoaded || connection.status != ConnectionStatus.Ready) return@LaunchedEffect
+        withFrameNanos { }
+        var retryIn = 5_000L
+        while (true) {
+            try { pageChat.load(oldestRow, connection.generation); break }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { delay(retryIn); retryIn = (retryIn * 2).coerceAtMost(60_000) }
+        }
+    }
+    val loadedPages = pageChat?.pages?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val pagesKnown = pageChat?.loaded?.collectAsStateWithLifecycle()?.value != false
+    val pages = remember(loadedPages, oldestRow, clean) { pagesWithCards(loadedPages, oldestRow, clean) }
+    // A message that waits on this device stands after every page known when it was sent, whatever this device's clock says.
+    val waitingSince = remember(chat) { mutableMapOf<String, Long>() }
+    val cleanItems = if (!clean && pages.isEmpty()) emptyList() else remember(originalRows, messages, coordinatorId, busy, savedReplies) {
+        cleanTranscript(originalRows, messages, coordinatorId, busy, savedReplies.keys)
+    }
+    val pageMessages = if (pages.isEmpty()) emptyList() else chatPageMessages(cleanItems, rowTimes) +
+        waiting.filter { it.delivery == Delivery.Sending || it.delivery == Delivery.Waiting }
+            .map { ChatPageMessage(waitingSince.getOrPut(it.key) { isoMs(pages.last().at) + 1 }, owner = true) }
+    val pageCards = remember(pages, pageMessages) { chatPageCards(pages, pageMessages) }
+    val projection = if (clean) {
+        val target = remember(originalRows, transcriptHighlight) {
+            transcriptHighlight?.let { originalRows.getOrNull(highlightIndex(originalRows, it))?.key }
+        }
+        val items = remember(cleanItems, pageCards, rowTimes) { withPageCards(cleanItems, pageCards, rowTimes) }
+        remember(items, expanded.toMap(), target) { CleanTranscriptList(items, expanded, target) }
+    } else null
+    val cardArtifacts = remember(pageCards, pagesKnown) { if (!pagesKnown) null else pageCards.flatMapTo(HashSet()) { card -> card.pages.map { it.artifactId } } }
+    val rows = projection?.rows ?: remember(originalRows, savedReplies, pageCards, rowTimes) {
+        withPageCardRows(advancedTranscript(originalRows, savedReplies.keys), pageCards, rowTimes)
+    }
+    val realRows = remember(rows) { rows.filter { it.parts.firstOrNull()?.kind != "cacheWarm" } }
+    val titlesBefore = remember(originalRows,workers) { workerTitlesBeforeSend(originalRows,workers) }
+    val lineRows = remember(rows) { rows.map(::isTaskLineRow) }
+    val rowAnchors = remember(rows) { replyCodeAnchors(rows) }
     // Only change LazyColumn identity, not entry anchors, disclosure keys or unread accounting.
     val messageKeys = remember(chat, state.entries) {
         state.entries.filter { it.kind == "pi.user" }.associate { it.id to resends.entryKey(it) }
@@ -360,7 +387,7 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
     val orbs = if(wideReplies) remember(rows) { turnOrbs(rows) } else null
     val lastAvatar = remember(orbs) { orbs?.indexOfLast { it?.first == true } ?: -1 }
     val hasLiveAgentReply = remember(rows) { rows.any { it.turn?.streaming == true } } || state.view?.docs?.get("pi.live").obj()?.get("tools").objects().isNotEmpty()
-    val runFailed = rows.lastOrNull()?.parts?.any { it.kind == "error" || it.status == "error" || it.text == "Stopped." } == true || state.view?.docs?.get("pi.live").obj()?.get("runFailure") != null
+    val runFailed = rows.lastOrNull { it.pages == null }?.parts?.any { it.kind == "error" || it.status == "error" || it.text == "Stopped." } == true || state.view?.docs?.get("pi.live").obj()?.get("runFailure") != null
     var previouslyRunning by remember(context.route) { mutableStateOf(busy) }
     var completed by remember(context.route) { mutableStateOf(false) }
     LaunchedEffect(watch,busy,waitingForUser,state.status,runFailed) {
@@ -389,6 +416,33 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             disclosureTopInset += it.offset
         }
         follow = false
+    }
+    // Task lines that follow each other sit close together; everything else keeps the chat's rhythm.
+    fun gapAbove(index: Int) = when {
+        index <= 0 -> 0.dp
+        lineRows[index] && lineRows[index - 1] -> 6.dp
+        projection != null && (rows[index].key in projection.headers || (projection.depth[rows[index].key] ?: 0) > 0 || rows[index - 1].key in projection.headers) -> 8.dp
+        else -> 16.dp
+    }
+    // While the reader is up in the chat, a card that arrives, joins or folds must not move what he reads.
+    val heldRows = remember(list) { HeldRows() }
+    val density = LocalDensity.current
+    SideEffect {
+        val folded = pageCards.filter { it.folded }.mapTo(HashSet()) { it.key }
+        val before = heldRows.keys
+        val refolded = if (folded == heldRows.folded) emptySet() else folded - heldRows.folded + (heldRows.folded - folded)
+        heldRows.keys = rowKeys
+        heldRows.folded = folded
+        val gapBefore = heldRows.gapAbove
+        heldRows.gapAbove = { key -> gapAbove(rowKeys.indexOf(key)) }
+        if (before == null || pageCards.isEmpty() || follow || list.isScrollInProgress || (before == rowKeys && refolded.isEmpty())) return@SideEffect
+        val prefix = "${context.route.threadId}:${context.route.workerId}:"
+        val screen = list.layoutInfo.visibleItemsInfo.filter { it.index >= list.firstVisibleItemIndex && (it.key as? String)?.startsWith(prefix) == true }
+        val held = rowToHold(screen.map { RowOnScreen((it.key as String).removePrefix(prefix), it.offset) },
+            anchored = screen.firstOrNull()?.index == list.firstVisibleItemIndex, before, rowKeys, refolded) ?: return@SideEffect
+        // The space above a row belongs to its item, and changes with the row before it.
+        val moved = with(density) { (gapBefore(held.key) - heldRows.gapAbove(held.key)).roundToPx() }
+        list.requestScrollToItem(rowKeys.indexOf(held.key) + (if (state.canLoadEarlier || state.loadingEarlier || state.earlierError != null) 1 else 0), -held.offset - moved)
     }
     // A link to a spot (`#entry-N`, a thread's newest card) scrolls there once and flashes the row.
     var highlightDone by remember(watch, transcriptHighlight) { mutableStateOf(false) }
@@ -553,7 +607,8 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
             if (outsideWorkerCount > 0) Text("$outsideWorkerCount on other models", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val transcriptScope = TranscriptScope(context, workers, artifacts, threads, titlesBefore, scheduleTitles, messages, project?.workerModels, savedReplies)
+        val transcriptScope = TranscriptScope(context, workers, artifacts, threads, titlesBefore, scheduleTitles, messages, project?.workerModels, savedReplies,
+            cardArtifacts)
         val latestQuote by rememberUpdatedState<(String) -> Unit>({ quote -> quotes = quotes + storeQuote(quote, "") })
         val receiveQuote: (String) -> Unit = remember { { quote -> latestQuote(quote) } }
         val onQuote = receiveQuote.takeIf { context.route.workerId == null }
@@ -595,17 +650,12 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 }
             }
             if (commands.isEmpty() && !showWorkingRow && waiting.isEmpty() && rows.isEmpty()) item { Text(if (state.status == WatchStatus.Live) "Nothing here yet." else "Connecting…",color = Jarvis.colors.fgMuted) }
-            itemsIndexed(rows, key = { i,_ -> "${context.route.threadId}:${context.route.workerId}:${rowKeys[i]}" }) { index,row ->
-                // Task lines that follow each other sit close together; everything else keeps the chat's rhythm.
+            itemsIndexed(rows, key = { i,_ -> "${context.route.threadId}:${context.route.workerId}:${rowKeys[i]}" },
+                contentType = { _,row -> if (row.pages != null) CHAT_PAGES else null }) { index,row ->
                 val header = projection?.headers?.get(row.key)
                 val footer = projection?.footers?.get(row.key)
                 val depth = projection?.depth?.get(row.key) ?: 0
-                val gap = when {
-                    index == 0 -> 0.dp
-                    lineRows[index] && lineRows[index - 1] -> 6.dp
-                    header != null || depth > 0 || projection?.headers?.containsKey(rows[index - 1].key) == true -> 8.dp
-                    else -> 16.dp
-                }
+                val gap = gapAbove(index)
                 val flash by animateColorAsState(if(flashKey == row.key) Jarvis.colors.accent2.copy(alpha = .14f) else Color.Transparent,tween(if(reducedMotion) 0 else 400),label = "highlight")
                 // Decided when the row first shows, so it rises once and not again when scrolled back into view.
                 // An administrator card that moves up from below the last row was already on screen.
@@ -619,7 +669,9 @@ internal fun ChatConversation(context: ProjectScreenContext, modifier: Modifier,
                 }.padding(start = (depth * 12).dp)
                 Column(Modifier.riseIn(rises && !reducedMotion).then(indent).padding(top = gap).then(if (row.key == flashKey) Modifier.border(2.dp, Jarvis.colors.accent2, RoundedCornerShape(12.dp)) else Modifier).clip(RoundedCornerShape(12.dp)).background(flash)) {
                     io.github.mitzacoder.kemiri.features.files.ProvideReplyCodeLinks(context, rowAnchors[index]) {
-                        if (header != null) ActivityDisclosure(header, transcriptScope, toggle)
+                        if (row.pages != null) Box(if (wideReplies) Modifier.padding(start = 54.dp) else Modifier) {
+                            ChatPageCardView(context, row.pages, discussIn = context.route.copy(threadId = if (coordinator != null) context.route.threadId else null), animateChanges = { scroll.following })
+                        } else if (header != null) ActivityDisclosure(header, transcriptScope, toggle)
                         else TranscriptRow(row, transcriptScope, detailsOpen = footer?.open,
                             details = if (footer == null) null else ({ ActivityDisclosure(footer, transcriptScope, toggle) }),
                             streaming = busy && index == rows.lastIndex, orb = orbs?.get(index), motion = when {

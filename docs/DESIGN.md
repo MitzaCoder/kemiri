@@ -5475,6 +5475,25 @@ later from this section.
   folded card. The 16:9 box has its size from the start and keeps it when the picture turns out not to exist. A page
   known to have none shows its headings, or its file icon, in a box as tall as they need.
   The full viewer still renders pages under its own policy.
+  **The page card on Android (T858).** `ChatPageCardView` is a row of its own in the transcript, with its own content
+  type. The words fold and open it, the picture opens `Destination.Artifact` at that version, and "See version N" opens
+  the newest one, which may belong to another chat. One custom layout draws the card in both states and moves the same
+  picture between its small and large place. The 16:9 area does not depend on the picture, which may turn into headings
+  or a file icon. Discuss writes to the coordinator chat it is used in, and from a background job to General.
+  `ChatPageCards.kt` holds the rules without UI: `chatPageCards` and the placement, which run after folding, pass
+  `fixtures/chat-pages.json` and `fixtures/chat-page-rows.json`. Messages come from the Clean rows in both views, so a
+  card keeps its key. Advanced leaves out what the chat's own coordinator saved. A message that still waits on the
+  device counts as later than every page. A job notice's strip leaves out what a card shows, and every HTML file until
+  the first answer arrives.
+  `ChatPagesStore` belongs to `BackendSession`, not to the conversation watch. A chat asks once its messages are drawn,
+  then only for older history, and for the whole range when it is shown after a reconnect. A hidden or parked chat asks
+  nothing, only takes the rare pushes, and is current when it returns. A failed question is repeated after 5 seconds,
+  then more slowly.
+  `ChatPageFolds` keeps his own choice on the device while it differs from the chat's, so a card put back as it was
+  folds after his next message. At the end of a chat the list holds the end while a card arrives or folds. Further up,
+  `rowToHold` names the row he reads when `LazyColumn` would not keep it by itself: a line above a card that is being
+  read, a card that folds under the top edge or goes away, or history that arrives under the "earlier messages" line.
+  An automatic fold only moves while the chat follows its end.
 - **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
   opens **newest save first** on web and Android. The strip, tag filters and automatic report previews use that

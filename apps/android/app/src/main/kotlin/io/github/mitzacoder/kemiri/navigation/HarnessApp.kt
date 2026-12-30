@@ -490,7 +490,7 @@ private fun HarnessNavigation(
                                 else if (AnswersProjectTab.Answers !in projectTabs) Box(modifier) { CircularProgressIndicator() }
                                 else if (current.answerId == null) AnswersTab(context, { navigate(current.copy(answerId = it)) }, modifier)
                                 else AnswerPage(answerActions!!, modifier.consumeWindowInsets(padding))
-                            is Destination.Artifact -> if (context != null) ArtifactScreen(context, current.artifactId, modifier, onBack = ::pop, onFullHeightChange = { htmlArtifactViewport = it }, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
+                            is Destination.Artifact -> if (context != null) ArtifactScreen(context, current.artifactId, modifier, version = current.version, onBack = ::pop, onFullHeightChange = { htmlArtifactViewport = it }, onDiscuss = { discuss(context.route, it) }) else MissingBackend(modifier)
                             is Destination.TaskChangesIndex -> if (context != null) CodeChatScreen(context, current, modifier.consumeWindowInsets(padding)) { codeModifier ->
                                 io.github.mitzacoder.kemiri.features.changes.TaskChangesIndex(context, codeModifier, ::pop)
                             } else MissingBackend(modifier)

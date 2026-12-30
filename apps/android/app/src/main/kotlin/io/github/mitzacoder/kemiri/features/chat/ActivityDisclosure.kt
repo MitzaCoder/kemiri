@@ -57,6 +57,7 @@ internal class CleanTranscriptList(items: List<CleanRow>, expanded: Map<String, 
             Disclosure(key, expanded[key] ?: (target != null && children.any { it.key == target }), label, fold)
         for (item in items) when (item) {
             is CleanRow.Original -> rows += item.row
+            is CleanRow.Pages -> rows += pageCardRow(item.card)
             is CleanRow.Working -> if (item.rows.isEmpty()) working = item else {
                 val details = disclosure("working:${item.rows.first().key}", item.rows, "").copy(progress = item)
                 header(details)

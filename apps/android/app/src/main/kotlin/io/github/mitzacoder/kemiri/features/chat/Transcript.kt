@@ -50,7 +50,8 @@ data class ChatPart(val key: String, val kind: String, val text: String = "", va
  */
 data class TurnMeta(val timestamp: Long? = null, val ended: Long? = null, val model: String? = null, val usage: TurnUsage? = null, val cacheMisses: List<CacheMiss> = emptyList(), val text: String = "", val streaming: Boolean = false)
 /** One transcript row: a part, or a group of them (thinking steps, a coding run, a run of other calls); [turn] on a turn's last row. */
-data class ChatRow(val key: String, val parts: List<ChatPart>, val turn: TurnMeta? = null, val adminRequest: AdminRequest? = null) {
+data class ChatRow(val key: String, val parts: List<ChatPart>, val turn: TurnMeta? = null, val adminRequest: AdminRequest? = null,
+    val pages: ChatPageCard? = null) {
     /** A run of two or more calls that are not coding calls, folded into one "N steps" row. */
     val isSteps: Boolean get() = parts.size > 1 && parts.first().kind == "tool" && parts.first().name !in coding && parts.none { it.name == "thread_start" }
 }
@@ -101,7 +102,7 @@ internal const val ADMIN_BY_TIME = "adminByTime"
  * When each row began. A reply spans several rows here, so only the first carries its time and nothing is placed inside
  * a reply. A message to another chat splits the reply around it, as on the web.
  */
-private fun rowTimes(rows: List<ChatRow>, messages: Map<String, ThreadsMessagesResponseMessagesItem>): List<Long?> {
+internal fun rowTimes(rows: List<ChatRow>, messages: Map<String, ThreadsMessagesResponseMessagesItem>): List<Long?> {
     var inTurn = false
     var inReply = false
     return rows.mapIndexed { index, row ->

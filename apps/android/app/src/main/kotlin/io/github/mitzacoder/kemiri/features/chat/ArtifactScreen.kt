@@ -35,6 +35,7 @@ fun ArtifactScreen(
     context: ProjectScreenContext,
     artifactId: String,
     modifier: Modifier = Modifier,
+    version: Long? = null,
     onBack: () -> Unit = {},
     onFullHeightChange: (Boolean) -> Unit = {},
     onDiscuss: ((Artifact) -> Unit)? = null,
@@ -43,7 +44,7 @@ fun ArtifactScreen(
     val session = remember(context.route, artifactId) { ArtifactViewerSession() }
     val viewer by session.state.collectAsStateWithLifecycle()
     val latestArtifact = viewer.latestArtifact
-    var selectedVersion by rememberSaveable(context.route,artifactId) { mutableStateOf<Long?>(null) }
+    var selectedVersion by rememberSaveable(context.route,artifactId,version) { mutableStateOf(version) }
     val artifact = latestArtifact?.let { selectedArtifactVersion(it, selectedVersion) }
     val versions = latestArtifact?.let(::artifactVersions).orEmpty()
     val review = rememberArtifactReview(context, artifact)
