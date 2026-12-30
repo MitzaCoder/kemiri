@@ -7244,6 +7244,13 @@ persisted worker records and durable transcript run control reconcile sources: i
 finished transcripts cannot claim working. Missing transcripts become unknown. Legacy Now
 is never a phase; existing historical snapshots keep their original prose.
 
+`BoardService.sharedState()` is the usual way to look something up on the board. It returns one normalized, deeply frozen
+copy per stored version: the store never changes a version it handed out, so the copy is keyed weakly by that object, a
+read after any commit copies again and an old copy cannot be served. A caller that tries to change it throws. It leaves
+out what depends on the clock or is derived from other rows. `state()` is the slow one: a private copy of the whole
+board with those fields added. Opening one 7 MB board (860 tasks) called it some 30 times and took 2.5 seconds longer
+to show the chat. `boardViews` looks up each task's own questions once instead of going through all of them per task.
+
 Opening the board attaches to every coordinator, and a commit or `BoardService.state()` walks or copies the whole
 board. So attaching first looks at the stored board in place (`#storedBoard()`, never changed) and commits only when a
 worker run is missing, a coordinator's run must start or end, or a notice is due. Otherwise the open costs coordinators

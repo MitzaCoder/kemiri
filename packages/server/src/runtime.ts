@@ -1874,7 +1874,7 @@ export class ProjectManager {
 			projectId: project.id, path: project.path,
 			file: join(this.store.projectDir(project.id), TASK_CHANGES_FILE),
 			integrationRef: () => entry.project.integrationRef,
-			taskIds: async () => (await board.state()).tasks.map(task => task.id),
+			taskIds: async () => (await board.sharedState()).tasks.map(task => task.id),
 			onChangesLanded: fact => board.recordChangesLanded(fact),
 			onIntegrationRefMoved: newCommits => harness.commit(tx => threads.queueCoordinatorNotes(tx, [{
 				channel: "repository", key: "integration-ref",
@@ -2031,7 +2031,7 @@ export class ProjectManager {
 		board.onUsageDrainAnswer = incidentId => this.#drainInvestigation?.ownerAnswered(incidentId);
 		board.onOutsideModelApprovalSettled = () => { void outsideModelApprovals.deliver(); };
 		const activeApps: ActiveApps = async requirePublisher => {
-			const [boardState, threadList, workerList] = await Promise.all([board.state(), threads.list(false), workers.list()]);
+			const [boardState, threadList, workerList] = await Promise.all([board.sharedState(), threads.list(false), workers.list()]);
 			const openTasks = new Set(boardState.tasks.filter(task => !task.archived && task.status !== "done" && task.status !== "dropped").map(task => task.id));
 			const liveThreads = new Set(threadList.map(thread => thread.id));
 			const liveWorkers = new Set(workerList.workers.filter(worker => worker.status !== "done").map(worker => worker.conversationId));
@@ -2158,7 +2158,7 @@ export class ProjectManager {
     role,
     thread: async id => coordinators.threadIdOf(id) ?? (await workerOf(id))?.threadId ?? MAIN_THREAD_ID,
     board: { request: input => board.requestMcpApproval(input), withdraw: id => board.withdrawMcpApproval(id), answer: async id => {
-     const question = (await board.state()).questions.find(question => question.id === id);
+     const question = (await board.sharedState()).questions.find(question => question.id === id);
      return question?.status === "open" ? undefined : question?.answer ?? "Deny";
     } },
    });
@@ -2187,7 +2187,7 @@ export class ProjectManager {
      const worker = await workers.workerOf(conversationId).catch(() => undefined);
      if (!worker || worker.record.status === "done") return undefined;
      const taskId = worker.record.taskId ?? undefined;
-     const task = taskId === undefined ? undefined : (await board.state()).tasks.find(row => row.id === taskId);
+     const task = taskId === undefined ? undefined : (await board.sharedState()).tasks.find(row => row.id === taskId);
      return { key: taskId === undefined ? `worker:${worker.record.id}` : `task:${taskId}`, projectId: project.id, ...(taskId === undefined ? {} : { taskId }),
       label: task?.title ?? worker.record.title ?? worker.record.id, conversationId, threadId: worker.threadId, kind: "worker" as const };
     },
@@ -2354,7 +2354,7 @@ export class ProjectManager {
   updateAttention(boardAttention(initialBoard, true), boardAttention(await board.get(false, true, false), false));
 		const initialActivity = await this.#activityFor(project.id, entry);
 		const runningWorkers = (await workers.list(MAIN_THREAD_ID)).workers.filter((worker) => worker.status === "running").length;
-		const openQuestions = openQuestionCount(await board.state(), true);
+		const openQuestions = openQuestionCount(await board.sharedState(), true);
 		const backgroundThreads = await threads.backgroundCount();
 		const activity = new ProjectActivityService({
 			conversation,
@@ -2593,7 +2593,7 @@ export class ProjectManager {
 			...(repository === undefined ? {} : { repository }),
    ...(this.#taskWatcher ? { taskWatcher: project.taskWatcher ?? DEFAULT_TASK_WATCHER, taskWatcherStatus: watcherStatus(
     project.archived ? { mode: "off", dailyTokens: 0 } : project.taskWatcher ?? DEFAULT_TASK_WATCHER, this.#clock(),
-    entry?.runtime ? (await entry.runtime.board.state()).taskWatcherStatus : await readJsonFile(join(this.store.projectDir(project.id), "task-watcher-status.json")) as TaskWatcherStatus | undefined,
+    entry?.runtime ? (await entry.runtime.board.sharedState()).taskWatcherStatus : await readJsonFile(join(this.store.projectDir(project.id), "task-watcher-status.json")) as TaskWatcherStatus | undefined,
    ) } : {}),
 			...(this.#reportAudit ? { reportAudit: project.reportAudit ?? DEFAULT_REPORT_AUDIT, reportAuditStatus: await this.#auditStatus(project, entry) } : {}),
 			...(attention === undefined ? {} : { attention: entry?.state === "open" || entry?.state === "opening" ? attention : { ...attention, runningWorkers: 0 } }),
@@ -2613,7 +2613,7 @@ export class ProjectManager {
 			cached = next;
 		}
 		const model = await cached.model;
-		const stored = entry?.runtime ? (await entry.runtime.board.state()).reportAudit : await readJsonFile(join(this.store.projectDir(project.id), "report-audit-status.json")) as ReportAuditRecord | undefined;
+		const stored = entry?.runtime ? (await entry.runtime.board.sharedState()).reportAudit : await readJsonFile(join(this.store.projectDir(project.id), "report-audit-status.json")) as ReportAuditRecord | undefined;
 		const status = stored ?? emptyAuditRecord(this.#clock());
 		return { effectiveModel: model ? { provider: model.provider, modelId: model.id } : null,
 			day: auditDay(this.#clock()), tokensUsed: status.day === auditDay(this.#clock()) ? status.tokensUsed : 0,

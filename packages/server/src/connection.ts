@@ -1975,7 +1975,7 @@ export class ClientConnection {
 						const reference = splitTaskReference(first);
 						if (reference.taskId && /^T[1-9]\d*$/.test(reference.taskId) && (taskId === undefined || taskId === reference.taskId) &&
 							isOwnerQuestion(splitTaskReference(describeContent(ownerContent).text).text) &&
-							(taskId !== undefined || (await runtime.board.state()).tasks.some(task => task.id === reference.taskId))) {
+							(taskId !== undefined || (await runtime.board.sharedState()).tasks.some(task => task.id === reference.taskId))) {
 							taskId = reference.taskId;
 							ownerContent = typeof ownerContent === "string" ? reference.text : [{ type: "text", text: reference.text }, ...ownerContent.slice(1)];
 						}
@@ -1983,7 +1983,7 @@ export class ClientConnection {
 					const retry = /^resend-entry-([1-9]\d*)$/.exec(request.requestId);
 					if (!retry && taskId !== undefined) {
 						await runtime.board.requireTask(taskId);
-						const task = (await runtime.board.state()).tasks.find(task => task.id === taskId);
+						const task = (await runtime.board.sharedState()).tasks.find(task => task.id === taskId);
 						threadId = await runtime.board.routeCoordinator(task?.ownerThreadId);
 					}
 					const conversation = await runtime.threads.conversation(threadId ?? "main");

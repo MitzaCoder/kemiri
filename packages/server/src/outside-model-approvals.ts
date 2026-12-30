@@ -90,11 +90,12 @@ export class OutsideModelApprovals {
 	/** The board answer is already committed. Deliver settled starts now or when the project reopens after a restart. */
 	deliver(): Promise<void> {
 		this.#delivery = this.#delivery.then(async () => {
-			const state = await this.board.state();
+			const state = await this.board.sharedState();
 			for (const [id, approval] of Object.entries(state.outsideModelApprovals ?? {})) {
 				if (approval.approved === undefined || !approval.request) continue;
 				try {
-					await this.#deliverOne(id, approval, approval.request);
+					// The run's arguments go to code that may fill them in; the board read is shared and frozen.
+					await this.#deliverOne(id, approval, structuredClone(approval.request));
 				} catch (error) {
 					this.workers.log(`could not deliver outside-model approval ${id}: ${errorMessage(error)}`);
 				}
@@ -137,7 +138,7 @@ export class OutsideModelApprovals {
 					return result.ok ? started : notStarted(result.message);
 				} catch (error) {
 					// A post-commit error must not report that an already started run was refused.
-					return (await this.board.state()).outsideModelApprovals?.[id]?.outcome ?? notStarted(errorMessage(error));
+					return (await this.board.sharedState()).outsideModelApprovals?.[id]?.outcome ?? notStarted(errorMessage(error));
 				}
 			});
 		}

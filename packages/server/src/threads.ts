@@ -914,7 +914,7 @@ export class ThreadService {
 
 	/** The board questions a thread asked that are still open, read from the board itself. */
 	async openQuestionIds(threadId: string, includeLaterTime = false): Promise<string[]> {
-  const state = await this.#options.board.state();
+  const state = await this.#options.board.sharedState();
 		return state.questions
 			.filter((question) => question.status === "open" && (question.threadId ?? MAIN_THREAD_ID) === threadId)
 			.map(question => {
@@ -1361,7 +1361,7 @@ export class ThreadService {
 
 		// The task is checked before the workspace is made; the commit claims it, and refuses a race the same way.
 		if (input.taskId !== null) {
-			const task = (await this.#options.board.state()).tasks.find((candidate) => candidate.id === input.taskId);
+			const task = (await this.#options.board.sharedState()).tasks.find((candidate) => candidate.id === input.taskId);
 			if (task === undefined) return { ok: false, message: `No task "${input.taskId}" on the board (unknown_task). Add it with the board tool first.` };
 			const owner = task.ownerThreadId ?? null;
 			if ((owner ?? MAIN_THREAD_ID) !== parentThreadId) {

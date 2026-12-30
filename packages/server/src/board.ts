@@ -1335,6 +1335,14 @@ function boardViews(state: Readonly<BoardState>, now: number, includeArchived: b
 	const found = reverse((task) => (task.foundWhile == null || task.foundWhile === task.parent ? [] : [task.foundWhile]));
 	const blocking = reverse((task) => task.blockedBy);
 	const byId = new Map(state.tasks.map((task) => [task.id, task]));
+	// A task's state reads only the task's own questions: look them up once, not all of them for every task.
+	const questionsByTask = new Map<string, BoardQuestion[]>();
+	for (const question of state.questions) if (question.taskId != null) {
+		const own = questionsByTask.get(question.taskId);
+		if (own) own.push(question);
+		else questionsByTask.set(question.taskId, [question]);
+	}
+	const questionsOf = (task: BoardTask): readonly BoardQuestion[] => questionsByTask.get(task.id) ?? [];
  const trackingFor = (task: BoardTask): TaskActivityTracking | undefined => {
   const tracking = state.taskActivity?.[task.id];
   return tracking && !state.deployFeedConfigured ? { ...tracking, deploy: undefined, deployFailure: undefined, deployUnknownSince: undefined, delivery: tracking.delivery?.text.startsWith("Live on") ? undefined : tracking.delivery } : tracking;
@@ -1349,7 +1357,7 @@ function boardViews(state: Readonly<BoardState>, now: number, includeArchived: b
    const child = byId.get(id);
    return child && child.status !== "dropped" && !deriving.has(id) ? [{ id, state: stateFor(child) }] : [];
   });
-  const derived = taskState(task, state.questions, state.tasks, trackingFor(task), now, parts);
+  const derived = taskState(task, questionsOf(task), state.tasks, trackingFor(task), now, parts);
   deriving.delete(task.id);
   derivedStates.set(task.id, derived);
   return derived;
@@ -1357,7 +1365,7 @@ function boardViews(state: Readonly<BoardState>, now: number, includeArchived: b
 	const all = state.tasks
 		.map((task) => {
    const tracking = trackingFor(task);
-			let activity = state.taskActivityEnabled ? taskActivity(task, state.questions, state.tasks, tracking, now) : undefined;
+			let activity = state.taskActivityEnabled ? taskActivity(task, questionsOf(task), state.tasks, tracking, now) : undefined;
    const minutes = inProgressMinutes(state, task.id, now);
 			const subtasks = children.get(task.id) ?? [];
 			const counted = subtasks.map((id) => byId.get(id)).filter((child): child is BoardTask => child !== undefined && child.status !== "dropped");
@@ -1623,6 +1631,13 @@ function checkBlockedBy(state: BoardState, taskId: string | null, blockedBy: rea
 		seen.add(next);
 		stack.push(...(edges.get(next) ?? []));
 	}
+}
+
+/** Freeze a value and everything in it, so a caller that tries to change it throws instead of changing it for others. */
+function deepFreeze<T>(value: T): T {
+	if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value;
+	for (const child of Object.values(value)) deepFreeze(child);
+	return Object.freeze(value);
 }
 
 /** A copy outside the transaction's draft, which cannot leave the commit. */
@@ -2898,10 +2913,10 @@ export class BoardService {
 			...(options.providerOutage ? { providerOutage: options.providerOutage } : {}),
 			settings: () => options.project().archived || options.taskFreshness === false ? { mode: "off", dailyTokens: 0 } : options.project().reportAudit ?? DEFAULT_REPORT_AUDIT,
 			now: options.now,
-			state: () => this.state(),
+			state: () => this.sharedState(),
 			update: async change => {
 				await this.#commit(HARNESS_WRITER, change);
-				const record = (await this.state()).reportAudit;
+				const record = (await this.sharedState()).reportAudit;
 				if (record) await options.auditStatusChanged?.(record);
 			},
 			timeline: async id => (await this.timeline(id)).entries.slice(-5),
@@ -2934,7 +2949,7 @@ export class BoardService {
 	}
 
 	async similarTaskTitles(task: Pick<BoardTask, "id" | "title">): Promise<string> {
-		const matches = similarOpenTasks(task, (await this.state()).tasks);
+		const matches = similarOpenTasks(task, (await this.sharedState()).tasks);
 		if (!matches.length) return "";
 		const labels = await Promise.all(matches.map(async match => {
 			const coordinatorId = this.coordinatorId(match.ownerThreadId);
@@ -2994,24 +3009,30 @@ export class BoardService {
 		return new Date(this.#options.now()).toISOString();
 	}
 
+	/**
+	 * The current board as one frozen copy that every reader shares. A commit puts a new object in the store and never changes
+	 * the old one, so the copy belongs to that object: a read after a commit copies again, a read without one costs nothing.
+	 * It has no fields that depend on the clock or are derived from other rows; `state()` and `boardView()` add those.
+	 */
+	async sharedState(context: Context = BACKGROUND_CONTEXT): Promise<Readonly<BoardState>> {
+		const stored = await this.#options.harness.snapshot(BoardDoc, this.#mainId, context);
+		if (stored === undefined) return deepFreeze(emptyBoardState());
+		let shared = this.#sharedStates.get(stored);
+		if (shared === undefined) {
+			shared = deepFreeze(normalizeBoard(plain(stored as BoardState)));
+			this.#sharedStates.set(stored, shared);
+		}
+		return shared;
+	}
+
+	/** Keyed by the stored object, so a copy goes when the store lets that version go. */
+	readonly #sharedStates = new WeakMap<object, Readonly<BoardState>>();
+
+	/** A private copy with every derived field. Copying a large board is slow: prefer `sharedState()` to look something up. */
 	async state(context: Context = BACKGROUND_CONTEXT): Promise<BoardState> {
-		const state = await this.#options.harness.snapshot(BoardDoc, this.coordinator.id, context);
-		if (state === undefined) return emptyBoardState();
-		const stored = state as BoardState;
-		const normalized: BoardState = normalizeBoard({
-			...plain(stored),
-			tasks: plain(stored.tasks).map((task) => ({
-				...task,
-				report: task.report ?? emptyReport(),
-				snapshots: task.snapshots ?? 0,
-				refs: task.refs ?? [],
-				parent: task.parent ?? null,
-				foundWhile: task.foundWhile === task.parent ? null : task.foundWhile ?? null,
-				related: task.related ?? [],
-			})),
-		});
-  if (normalized.taskActivityEnabled) normalized.tasks = boardView(normalized, this.#options.now(), true).tasks;
-  return normalized;
+		const state = plain(await this.sharedState(context)) as BoardState;
+		if (state.taskActivityEnabled) state.tasks = boardView(state, this.#options.now(), true).tasks;
+		return state;
 	}
 
 	/** Atomically project each ref advance into legacy history and report freshness, deduplicated by fact ID. */
@@ -3112,12 +3133,12 @@ export class BoardService {
 
 	/** Refuse a task the board does not have, archived ones included, with `unknown_task`. */
 	async requireTask(taskId: string): Promise<void> {
-		if (!(await this.state()).tasks.some((task) => task.id === taskId)) throw unknownTask(taskId);
+		if (!(await this.sharedState()).tasks.some((task) => task.id === taskId)) throw unknownTask(taskId);
 	}
 
 	/** Read the latest admitted attempt, not the last timeline row to receive an update. */
 	async taskDeployment(taskId: string): Promise<"live" | "pending" | "failed" | "unknown" | undefined> {
-		const state = await this.state();
+		const state = await this.sharedState();
 		if (!state.deployFeedConfigured) return undefined;
 		const latest = state.latestTaskDeploy?.[taskId];
 		if (!latest) return undefined;
@@ -3352,7 +3373,7 @@ export class BoardService {
 
 	/** The board; a task whose 7 days passed is archived in storage on the way. */
 	async get(includeArchived = false, withRequestAttention = true, withLater = true): Promise<Board> {
-		const state = await this.state();
+		const state = await this.sharedState();
 		const now = this.#options.now();
 		if (state.tasks.some((task) => !task.archived && isArchivedAt(task, now))) {
 			await this.#commit(HARNESS_WRITER, (doc) => {
@@ -3578,7 +3599,7 @@ export class BoardService {
 
 	/** Project owner questions from task history; don't copy the question or its note into Answers. */
 	async taskAnswerQuestions(query?: string): Promise<TaskAnswerQuestion[]> {
-		const state = await this.state();
+		const state = await this.sharedState();
 		const taskQuestions = await Promise.all(state.tasks.filter(task => task.feedback).map(async task => {
 			const history = await this.#options.harness.snapshot(TaskHistoryDoc, this.#mainId, task.id, BACKGROUND_CONTEXT);
 			return (history?.feedback ?? []).flatMap(entry => {
@@ -3760,7 +3781,7 @@ export class BoardService {
 
 	deliverUserMoveNotices(): Promise<void> {
 		this.#moveNoticeRun = this.#moveNoticeRun.then(async () => {
-			for (const notice of (await this.state()).userMoveNotices ?? []) {
+			for (const notice of (await this.sharedState()).userMoveNotices ?? []) {
 				const target = await this.routeCoordinator(notice.target);
 				await this.#submitInput(await this.#conversationOf(target), { type: "input", whenBusy: "followUp", content: notice.content, requestId: notice.requestId });
 				await this.#commit(HARNESS_WRITER, state => {
@@ -4282,7 +4303,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 
  /** Reconcile persisted running sources against durable transcript run control, not token ages. */
  async reconcileActivity(): Promise<void> {
-  const state = await this.state();
+  const state = await this.sharedState();
   const ended: { taskId: string; id: string; unknown: boolean }[] = [];
   for (const task of state.tasks) for (const source of Object.values(state.taskActivity?.[task.id]?.sources ?? {})) {
    if (source.state !== "running") continue;
@@ -4523,7 +4544,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
 		if (this.#waitingRun !== undefined) return this.#waitingRun;
 		this.#waitingRun = this.#returnWaiting().finally(async () => {
 			this.#waitingRun = undefined;
-			this.#armWaiting(await this.state());
+			this.#armWaiting(await this.sharedState());
 		});
 		return this.#waitingRun;
 	}
@@ -4537,7 +4558,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
  }
 
  async #nudgePaused(): Promise<void> {
-  const state = await this.state();
+  const state = await this.sharedState();
   if (!state.taskStateEnabled) return;
   const nudgable = (board: Readonly<BoardState>, task: BoardTask) => task.state?.kind === "paused" && !taskLater(board, task) &&
    this.#options.now() - Date.parse(taskQuietSince(task, board.taskActivity?.[task.id])) >= TASK_PAUSED_MS;
@@ -4565,10 +4586,10 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
     }
    });
   }
-  for (const notice of (await this.state()).pausedNotices ?? []) {
+  for (const notice of (await this.sharedState()).pausedNotices ?? []) {
    const target = await this.#deliveryThread(notice.owner);
    const conversation = await this.#conversationOf(target);
-   const finish = (await this.state()).tasks.find(task => task.id === notice.taskId)?.parent
+   const finish = (await this.sharedState()).tasks.find(task => task.id === notice.taskId)?.parent
     ? "Mark it done if you have checked it" : "Move it to review if it is finished";
    const content = `${BOARD_PREFIX} ${notice.taskId} is in progress but nothing has run on it for 15 minutes. ${finish}, continue the work, or ask the owner if a decision is needed.`;
    const submission = await this.#submitInput(conversation, { type: "input", content, whenBusy: "followUp",
@@ -4616,7 +4637,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
  }
 
 	async #returnWaiting(): Promise<void> {
-		const state = await this.state();
+		const state = await this.sharedState();
 		const now = this.#options.now();
 		if (this.#laterDue(state, now) || state.tasks.some((task) => task.status === "waiting" && task.waiting?.until !== undefined && Date.parse(task.waiting.until) <= now)) {
 			await this.#commit(HARNESS_WRITER, (doc) => {
@@ -4632,7 +4653,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
     if (this.#laterDue(doc, now)) this.#returnLater(doc, now);
 			});
 		}
-  const latest = await this.state();
+  const latest = await this.sharedState();
   const project = this.#options.project();
   for (const batch of latest.laterReturns ?? []) {
    await this.#options.notifications?.queue({ kind: "later_back", projectId: project.id, projectName: project.name,
@@ -4643,7 +4664,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   }
 		for (const returned of latest.waitingReturns ?? []) {
 			const { task, note } = returned;
-   if (taskLater(await this.state(), task)) continue;
+   if (taskLater(await this.sharedState(), task)) continue;
 			if (task.parent == null && task.status === "review") await this.#options.notifications?.deliver({
 				...taskReviewNotification({ projectId: project.id, projectName: project.name, coordinatorId: this.coordinatorId(task.ownerThreadId), taskId: task.id, title: task.title, revision: task.revision, proofArtifactId: await this.#reviewProofArtifactId(task), ...(task.ownerThreadId == null ? {} : { threadId: task.ownerThreadId }) }),
 				body: `${task.id} is back for review: waiting for ${note}`,
@@ -4824,7 +4845,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   if (this.#reportRun !== undefined) return this.#reportRun;
   this.#reportRun = this.#deliverReports().finally(async () => {
    this.#reportRun = undefined;
-   this.#armReports(await this.state());
+   this.#armReports(await this.sharedState());
   });
   return this.#reportRun;
  }
@@ -4835,7 +4856,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
   this.#reportsWaitForProvider = outage !== undefined && await outage;
   if (this.#reportsWaitForProvider) return;
   const timings = this.#options.reportTimings;
-  const state = await this.state();
+  const state = await this.sharedState();
   const live = new Set<string>(["main"]);
   for (const owner of new Set(state.tasks.map((task) => task.ownerThreadId ?? "main"))) {
    if (this.knowsThread(owner) && (this.#options.threadIsLive === undefined || await this.#options.threadIsLive(owner))) live.add(owner);
@@ -4850,7 +4871,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    }, timings);
   });
   void this.audit?.check("hourly").catch(error => this.#options.log(`report audit failed: ${errorMessage(error)}`));
-  const admitted = await this.state();
+  const admitted = await this.sharedState();
   const busyOwners = new Set(Object.keys(admitted.reportInFlight ?? {}));
   for (const batch of admitted.reportOutbox ?? []) {
    if (busyOwners.has(batch.owner)) continue;
@@ -4864,7 +4885,7 @@ async requestMcpApproval(input: { text: string; options: string[]; threadId: str
    await this.#woke(batch.owner);
    await this.#commit(HARNESS_WRITER, (state) => acknowledgeReportNudge(state, batch.key, submission?.id));
   }
-  for (const [owner, id] of Object.entries((await this.state()).reportInFlight ?? {})) this.#waitForReport(owner, id);
+  for (const [owner, id] of Object.entries((await this.sharedState()).reportInFlight ?? {})) this.#waitForReport(owner, id);
  }
 
  #waitForReport(owner: string, id: number): void {
@@ -5424,7 +5445,7 @@ function createBoardExtension(service: BoardService): Extension {
    const written = new Set<string>();
    const userTasks = new Map<string, number>();
    const clarifications = new Map<string, number>();
-   const validIds = new Set((await service.state()).tasks.map(task => task.id));
+   const validIds = new Set((await service.sharedState()).tasks.map(task => task.id));
    let cursor;
    const texts: string[] = [];
    const replies: string[] = [];
