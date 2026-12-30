@@ -2049,7 +2049,11 @@ export class WorkerService {
 		const stops: (() => Promise<void>)[] = [];
 		let stopped = false;
 		let current = "";
+		// The list is whole only once every chat's list is loaded. Publishing after each one sent the growing list again
+		// for every chat to clients already waiting for the project, megabytes ahead of the chat they wanted to see (T853).
+		let loaded = false;
 		const publish = (): void => {
+			if (!loaded) return;
 			const workers = this.#coordinators.places().flatMap((place) => lists.get(place.threadId) ?? []);
 			const defaults = this.usesProjectWorkerDefault ? this.#projectDefaults() : legacyDefaults;
 			const encoded = JSON.stringify({ workers, defaults });
@@ -2087,6 +2091,8 @@ export class WorkerService {
 			});
 		};
 		for (const place of this.#coordinators.places()) await follow(place);
+		loaded = true;
+		publish();
 		const unsubscribe = this.#coordinators.onAdded((place) => {
 			void follow(place).catch((error: unknown) => {
 				this.log(`worker watch for thread ${place.threadId} failed: ${errorMessage(error)}`);

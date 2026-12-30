@@ -12577,7 +12577,8 @@ client leaves `Ready`.
   channel (`board.*`/`artifacts.list`/`artifacts.trail`/`answers.list(subscribe: true)`/`conversation.submit`, `workers.*`,
   `threads.*`, `schedules.*`), keeping full compatibility with older web and Android clients without changing
   wire schemas. `server.ts` skips reading `schedules.list` on schedule changes when no connection watches that
-  project's schedules. `workerSummary` caps wire `WorkerSummary.lastReport` at `1_000` characters (matching the
+  project's schedules. `WorkerService.watch` publishes its first list only once every chat's list has loaded, so
+  opening a project pushes the whole list once instead of once per chat (T853). `workerSummary` caps wire `WorkerSummary.lastReport` at `1_000` characters (matching the
   4-line UI previews while keeping the full report in `WorkersDoc` and the worker transcript). In
   `packages/client`, an out-of-sync `board.delta` triggers `board.get` recovery only when the client has board
   listeners and previously opened or baselined that project.
