@@ -5395,16 +5395,42 @@ later from this section.
   **Static HTML previews (F112).** The project tab, library shelves, chat cards and task lists share one static
   thumbnail component on each platform. Only cells near the viewport ask for an image. A missing preview shows the
   artifact's title. Signed URLs stay out of saved state, and no iframe or WebView is started by a listing.
-  The `artifact-thumbnails` capability adds `preview=1` to signed immutable artifact URLs for 400×225 WebPs. The original token authorizes
-  only the bytes or preview of the same artifact version. The first visible request renders and backfills a missing
-  snapshot, including versions saved before previews existed. Concurrent requests deduplicate and use a bounded,
-  single-render queue. No board update or catalogue read triggers rendering. Each cached image lives alongside its
-  version, so deleting or pruning the version also removes the preview. HTML over 1 MiB or an unavailable renderer
-  leaves a titled placeholder rather than a partial image.
-  Chromium runs outside the server process with a disposable profile and debugger pipes, without backend credentials.
-  The page loads in a sandboxed `srcdoc` frame, with no script execution, offline networking and a CSP that only
-  permits inline CSS and embedded images and fonts. This intentionally omits external assets and script-driven
-  rendering. The full viewer still renders pages under its own policy.
+  The `artifact-thumbnails` capability adds `preview=1` to signed immutable artifact URLs for 480×270 WebPs (about
+  13 KB), which is enough for the list cards on a phone. `preview=large` gives the same picture at 1200×675 (about 34 KB)
+  for one large card. No client asks for it yet, and an older backend answers it with the page's own bytes, so a client
+  must check a newer capability first. The original token authorizes only the bytes or previews of the same artifact
+  version. The first visible request renders and backfills a missing snapshot, including versions saved before previews
+  existed. Concurrent requests deduplicate and use a bounded, single-render queue. No board update or catalogue read
+  triggers rendering. Both images are made from one drawing and live alongside their version
+  (`.kemiri-page-v2.webp`, `.kemiri-page-v2-small.webp`), so deleting or pruning the version also removes them. The
+  file names carry a revision: changing it makes every picture again when it is next viewed, and removes the old one.
+  HTML over 32 MiB or an unavailable renderer leaves a titled placeholder rather than a partial image.
+  **When a page counts as painted (T855).** Chromium draws the sandboxed frame in a process of its own, which paints
+  after the outer page reports `load`. `artifact-page-renderer.ts` attaches to that frame and waits for the frame's own
+  `load` and `firstContentfulPaint` lifecycle events, for at most 3 s. It then captures until two pictures in a row are
+  equal, six at most, starting 120 ms later, or 700 ms for a page with scripts because those often draw "Loading" first.
+  A usual page takes about 1.3 s including the browser's start.
+  A picture of one flat colour is blank. It is tried once more, without scripts. A page that is blank twice leaves
+  `.kemiri-page-v2.blank`, which stops new tries for a day. A failed browser or a missed deadline is not proof of a
+  blank page, so it is only remembered in memory, for ten minutes. In both cases clients show the titled placeholder.
+  **What a page may do while it is drawn.** Chromium runs outside the server process with a disposable profile and
+  debugger pipes, without backend credentials, and opens no graphics device. On Linux the whole browser starts in a
+  network namespace that has only an unconfigured loopback, so neither localhost nor WebRTC, workers, prefetch,
+  redirects or navigation can reach anything. A second user namespace drops the rights to change that. The page's
+  scripts run only if a check at first use proves this namespace works. Elsewhere (macOS, Windows, a host that forbids
+  user namespaces, or a server running as root) scripts stay off, and only the page policy and the offline emulation
+  below apply. The page loads in a sandboxed `srcdoc` frame with an opaque origin: at most `allow-scripts`, never
+  popups, forms, storage, or access to the outer page. The CSP permits inline CSS and scripts and embedded images and
+  fonts, and refuses connections, workers, nested frames and `file:` URLs. External assets are intentionally left out.
+  A browser has 9 s with scripts and 8 s without, after which its process group is killed. A page in an endless loop is
+  therefore stopped, and gets the picture it has without scripts. There is no memory limit beyond V8's 512 MB heap.
+  `artifact-page-renderer.test.ts` checks this with a real browser.
+  **What a page is about (T855).** `ArtifactStore.pageSummary(artifact)` gives plain text for a card: one sentence of at
+  most 200 characters and up to three section headings of at most 80. The sentence comes from the description tag, else
+  the first paragraph of 25 characters or more below the title, else the artifact's note. The page is parsed, never run.
+  The result is kept in `.kemiri-page-summary-v1.json` next to the version, can be deleted at any time, and never
+  contains the note, which can change. It is not in the artifact index, and no protocol message carries it yet.
+  The full viewer still renders pages under its own policy.
 - **The Files section of a task** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
   (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
   opens **newest save first** on web and Android. The strip, tag filters and automatic report previews use that

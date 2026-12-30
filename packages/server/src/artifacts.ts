@@ -13,7 +13,8 @@
  * has not expired. Responses honor one byte range (206), so a `<video>` seeks.
  */
 import { mediaPreview, removePreviews } from "./media-previews.ts";
-import { ArtifactThumbnails } from "./artifact-thumbnails.ts";
+import { type ArtifactPageSummary, readPageSummary, removePageSummary } from "./artifact-page-summary.ts";
+import { ArtifactThumbnails, removePagePictures } from "./artifact-thumbnails.ts";
 import { childEnvironment } from "./child-environment.ts";
 import { serverSettings } from "./server-settings.ts";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -307,6 +308,12 @@ export class ArtifactStore {
 			: join(this.dir(artifact.projectId), `${rootId}.versions`, String(version), artifact.name);
 	}
 
+	/** One sentence and the first headings of an HTML artifact version, for a card. Undefined for any other file. */
+	async pageSummary(artifact: Artifact): Promise<ArtifactPageSummary | undefined> {
+		if (artifact.kind !== "text" || !isHtmlArtifact(artifact)) return undefined;
+		return readPageSummary(this.filePath(artifact), artifact.note);
+	}
+
 	/** Copy a file into the store and record it; a rerun with the same `artifactId` returns the row it saved. */
 	async save(input: ArtifactSaveInput): Promise<Artifact> {
 		const id = input.artifactId ?? newArtifactId(this.#now());
@@ -446,7 +453,10 @@ export class ArtifactStore {
 		}
 		// Publish before pruning: failure/crash may retain extra bytes, never lose referenced bytes.
 		for (const snapshot of pruned) {
-			if ((snapshot.version ?? 1) === 1) await removePreviews(this.filePath(snapshot)).catch(() => {});
+			if ((snapshot.version ?? 1) === 1) {
+				const file = this.filePath(snapshot);
+				await Promise.all([removePreviews(file), removePagePictures(file), removePageSummary(file)]).catch(() => {});
+			}
 			await rm((snapshot.version ?? 1) === 1 ? this.filePath(snapshot) : dirname(this.filePath(snapshot)), { force: true, recursive: true }).catch((error: unknown) => this.#log(`artifacts: prune failed: ${errorMessage(error)}`));
 		}
 		return saved;
@@ -937,9 +947,10 @@ export async function serveArtifact(
 				...cors, "content-type": "image/jpeg", "content-length": String(picture.size), "cache-control": "private, no-store", "x-content-type-options": "nosniff",
 			} });
 		}
-		if (url.searchParams.get("preview") === "1") {
+		const size = url.searchParams.get("preview");
+		if (size === "1" || size === "large") {
 			if (artifact.kind !== "text" || !isHtmlArtifact(artifact)) return text(404, "No preview");
-			const preview = await options.store.thumbnails.find(options.store.filePath(artifact), request.method === "GET");
+			const preview = await options.store.thumbnails.find(options.store.filePath(artifact), request.method === "GET", size === "large" ? "large" : "small");
 			if (options.signer.verify(projectId, artifactId, url.searchParams.get("token")) === undefined)
 				return text(403, "Invalid or expired artifact token");
 			if (!preview) return text(404, "No preview");
@@ -950,7 +961,7 @@ export async function serveArtifact(
 					"content-security-policy": "sandbox; default-src 'none'" },
 			});
 		}
-		const size = file.size;
+		const fileSize = file.size;
 		const headers: Record<string, string> = {
 			...cors,
 			"content-type": artifact.mimeType.startsWith("text/") ? `${artifact.mimeType}; charset=utf-8` : artifact.mimeType,
@@ -966,12 +977,12 @@ export async function serveArtifact(
 			"content-security-policy":
 				"sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'",
 		};
-		const range = parseRange(request.headers.get("range"), size);
-		if (range === null) return text(416, "Range not satisfiable", { "content-range": `bytes */${size}` });
+		const range = parseRange(request.headers.get("range"), fileSize);
+		if (range === null) return text(416, "Range not satisfiable", { "content-range": `bytes */${fileSize}` });
 		// Read small text responses before committing headers. A disk/read failure must be an HTTP
 		// error with CORS, not a rejected body after a promised Content-Length ("Failed to fetch").
 		const start = range?.start ?? 0;
-		const end = range?.end ?? size - 1;
+		const end = range?.end ?? fileSize - 1;
 		const length = Math.max(0, end - start + 1);
 		if (artifact.kind === "text" && length <= 256 * 1024 && request.method !== "HEAD") {
 			const bytes = await file.slice(start, end + 1).arrayBuffer();
@@ -979,17 +990,17 @@ export async function serveArtifact(
 			if (options.signer.verify(projectId, artifactId, url.searchParams.get("token")) === undefined)
 				return text(403, "Invalid or expired artifact token");
 			headers["content-length"] = String(bytes.byteLength);
-			if (range) headers["content-range"] = `bytes ${start}-${end}/${size}`;
+			if (range) headers["content-range"] = `bytes ${start}-${end}/${fileSize}`;
 			return new Response(bytes, { status: range ? 206 : 200, headers });
 		}
 		if (range === undefined) {
-			headers["content-length"] = String(size);
+			headers["content-length"] = String(fileSize);
 			return new Response(request.method === "HEAD" ? null : options.signer.stream(file, sessionId), {
 				status: 200,
 				headers,
 			});
 		}
-		headers["content-range"] = `bytes ${range.start}-${range.end}/${size}`;
+		headers["content-range"] = `bytes ${range.start}-${range.end}/${fileSize}`;
 		headers["content-length"] = String(range.end - range.start + 1);
 		return new Response(
 			request.method === "HEAD" ? null : options.signer.stream(file.slice(range.start, range.end + 1), sessionId),

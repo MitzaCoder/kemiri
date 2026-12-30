@@ -1,134 +1,104 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
-import type { Readable, Writable } from "node:stream";
-import { findBrowserExecutable } from "./agent-browser.ts";
-import { childEnvironment } from "./child-environment.ts";
+import { offlineCommand, type PagePicture, renderArtifactPage } from "./artifact-page-renderer.ts";
 
-const MAX_HTML_BYTES = 1024 * 1024;
-const MAX_PENDING = 12;
-const RENDER_TIMEOUT_MS = 5000;
-const THUMBNAIL_FILE = ".kemiri-preview-v1.webp";
+const MAX_HTML_BYTES = 32 * 1024 * 1024;
+const MAX_PENDING = 40;
+/** A page that stayed blank is not drawn again on every view, and neither is one whose browser failed. */
+const BLANK_RETRY_MS = 24 * 60 * 60 * 1000;
+const FAILURE_RETRY_MS = 10 * 60 * 1000;
+/** For lists: enough for the largest list card on a phone. */
+const SMALL_WIDTH = 480;
+const FILES = { small: ".kemiri-page-v2-small.webp", large: ".kemiri-page-v2.webp" };
+const BLANK_FILE = ".kemiri-page-v2.blank";
+/** Pictures made before the page's own frame was awaited. Many are white. */
+const OLD_FILE = ".kemiri-preview-v1.webp";
 
-/** Deduplicated, single-lane backfill of requested versions. The WebP lives next to the bytes it was made from. */
+export type PagePictureSize = keyof typeof FILES;
+type Renderer = { render(html: string, scripts: boolean): Promise<PagePicture>; scriptsAllowed(): Promise<boolean> };
+
+const chromium: Renderer = { render: renderArtifactPage, scriptsAllowed: async () => await offlineCommand() !== undefined };
+
+export async function removePagePictures(source: string): Promise<void> {
+	for (const name of [...Object.values(FILES), BLANK_FILE, OLD_FILE]) {
+		const path = join(dirname(source), name);
+		if (path !== source) await rm(path, { force: true });
+	}
+}
+
+/** Deduplicated, single-lane backfill of requested versions. The WebPs live next to the bytes they were made from. */
 export class ArtifactThumbnails {
-	readonly #render: typeof renderArtifactThumbnail;
-	readonly #pending = new Map<string, Promise<string | undefined>>();
+	readonly #renderer: Renderer;
+	readonly #now: () => number;
+	readonly #pending = new Map<string, Promise<boolean>>();
+	readonly #failed = new Map<string, number>();
 	#tail: Promise<unknown> = Promise.resolve();
 
-	constructor(render = renderArtifactThumbnail) { this.#render = render; }
+	constructor(renderer: Renderer = chromium, now = Date.now) { this.#renderer = renderer; this.#now = now; }
 
-	async find(source: string, allowRender: boolean): Promise<string | undefined> {
-		const preview = join(dirname(source), THUMBNAIL_FILE);
+	async find(source: string, allowRender: boolean, size: PagePictureSize = "small"): Promise<string | undefined> {
+		const preview = join(dirname(source), FILES[size]);
 		if (await Bun.file(preview).exists()) return preview;
-		if (!allowRender) return undefined;
-		const running = this.#pending.get(source);
-		if (running) return running;
-		if (this.#pending.size >= MAX_PENDING) return undefined;
-		const job = this.#tail.then(async () => {
-			const partial = `${preview}.${randomUUID()}.part`;
+		if (!allowRender || await this.#recentlyUseless(source)) return undefined;
+		let job = this.#pending.get(source);
+		if (!job) {
+			if (this.#pending.size >= MAX_PENDING) return undefined;
+			job = this.#tail.then(() => this.#make(source)).finally(() => this.#pending.delete(source));
+			this.#pending.set(source, job);
+			this.#tail = job;
+		}
+		return await job ? preview : undefined;
+	}
+
+	async #recentlyUseless(source: string): Promise<boolean> {
+		if ((this.#failed.get(source) ?? 0) > this.#now()) return true;
+		const blank = await stat(join(dirname(source), BLANK_FILE)).catch(() => undefined);
+		return blank !== undefined && this.#now() - blank.mtimeMs < BLANK_RETRY_MS;
+	}
+
+	async #make(source: string): Promise<boolean> {
+		const dir = dirname(source);
+		const partial = join(dir, `${FILES.large}.${randomUUID()}.part`);
+		const put = async (name: string, bytes: Uint8Array) => {
+			await Bun.write(partial, bytes, { createPath: false, mode: 0o600 });
+			await rename(partial, join(dir, name));
+		};
+		try {
+			if ((await Promise.all(Object.values(FILES).map(name => Bun.file(join(dir, name)).exists()))).every(Boolean)) return true;
+			const file = Bun.file(source);
+			if (!(await file.exists()) || file.size > MAX_HTML_BYTES) return false;
+			// Read only a bounded immutable version, never use its location as a browser origin.
+			const large = await this.#draw(await file.slice(0, MAX_HTML_BYTES).text());
+			if (large) {
+				await put(FILES.small, await new Bun.Image(large).resize(SMALL_WIDTH).webp({ quality: 78 }).bytes());
+				await put(FILES.large, large);
+				await rm(join(dir, BLANK_FILE), { force: true });
+			} else await put(BLANK_FILE, new Uint8Array());
+			await rm(join(dir, OLD_FILE), { force: true });
+			return large !== undefined;
+		} catch {
+			// Missing browser, timed out, or the artifact was pruned/deleted.
+			if (this.#failed.size >= 500) this.#failed.clear();
+			this.#failed.set(source, this.#now() + FAILURE_RETRY_MS);
+			return false;
+		} finally {
+			await rm(partial, { force: true }).catch(() => {});
+		}
+	}
+
+	/** Undefined when the page is blank twice. Throws when that is not certain, because a drawing failed. */
+	async #draw(html: string): Promise<Uint8Array | undefined> {
+		const scripted = /<script|\son[a-z]+\s*=/i.test(html) && await this.#renderer.scriptsAllowed();
+		let failure: unknown;
+		// A script can also hang the page or clear it. Its second chance is what the page shows without scripts.
+		for (const scripts of [scripted, false]) {
 			try {
-				if (await Bun.file(preview).exists()) return preview;
-				const file = Bun.file(source);
-				if (!(await file.exists()) || file.size > MAX_HTML_BYTES) return undefined;
-				// Read only a bounded immutable version, never use its location as a browser origin.
-				const html = await file.slice(0, MAX_HTML_BYTES).text();
-				const bytes = await this.#render(html);
-				if (!bytes?.length) return undefined;
-				await Bun.write(partial, bytes, { createPath: false, mode: 0o600 });
-				await rename(partial, preview);
-				return preview;
-			} catch {
-				return undefined; // Missing sandbox, timed out, or the artifact was pruned/deleted.
-			} finally {
-				await rm(partial, { force: true }).catch(() => {});
-			}
-		}).finally(() => this.#pending.delete(source));
-		this.#pending.set(source, job);
-		this.#tail = job;
-		return job;
-	}
-}
-
-/** CDP over inherited pipes: there is no network-facing debugger or page server. */
-export async function renderArtifactThumbnail(html: string): Promise<Uint8Array | undefined> {
-	const chromium = findBrowserExecutable();
-	if (!chromium) return undefined;
-	const profile = await mkdtemp(join(tmpdir(), "kemiri-thumbnail-"));
-	// Keep only launch/locale settings from the audited child environment.
-	const { PATH, LANG } = childEnvironment();
-	const browser = spawn(chromium, [
-		"--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
-		"--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-sync",
-		"--host-resolver-rules=MAP * ~NOTFOUND", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "about:blank",
-	], {
-		cwd: profile, detached: true, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
-		env: { PATH, LANG, HOME: profile, XDG_CONFIG_HOME: profile, XDG_CACHE_HOME: profile },
-	});
-	const input = browser.stdio[3] as Writable;
-	const output = browser.stdio[4] as Readable;
-	let id = 0;
-	let buffer = "";
-	let pending: { resolve(value: any): void; reject(reason: Error): void } | undefined;
-	let failure: Error | undefined;
-	let loadingFrame: { ready(): void; reject(error: Error): void } | undefined;
-	const fail = (error: Error) => { failure = error; pending?.reject(error); pending = undefined; loadingFrame?.reject(error); };
-	const closed = new Promise<void>(resolve => { browser.on("close", () => { fail(new Error("Renderer closed")); resolve(); }); });
-	browser.on("error", fail);
-	input.on("error", fail);
-	output.on("error", fail);
-	output.setEncoding("utf8").on("data", (chunk: string) => {
-		buffer += chunk;
-		for (let end = buffer.indexOf("\0"); end >= 0; end = buffer.indexOf("\0")) {
-			const message = JSON.parse(buffer.slice(0, end));
-			buffer = buffer.slice(end + 1);
-			if (loadingFrame && message.method === "Page.loadEventFired") loadingFrame.ready();
-			if (message.id !== id || !pending) continue;
-			const request = pending;
-			pending = undefined;
-			if (message.error) request.reject(new Error("Chromium refused a snapshot command"));
-			else request.resolve(message.result);
+				const { bytes, blank } = await this.#renderer.render(html, scripts);
+				if (!blank) return bytes;
+			} catch (error) { failure = error; }
 		}
-	});
-	const send = (method: string, params: object = {}, sessionId?: string): Promise<any> => new Promise((resolve, reject) => {
-		if (failure) { reject(failure); return; }
-		pending = { resolve, reject };
-		input.write(`${JSON.stringify({ id: ++id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
-	});
-	const timer = setTimeout(() => fail(new Error("Renderer deadline")), RENDER_TIMEOUT_MS);
-	try {
-		const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-		const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-		await send("Page.enable", {}, sessionId);
-		await send("Network.enable", {}, sessionId);
-		await send("Network.setBlockedURLs", { urls: ["*://*"] }, sessionId);
-		await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }, sessionId);
-		await send("Emulation.setScriptExecutionDisabled", { value: true }, sessionId);
-		await send("Emulation.setDeviceMetricsOverride", { width: 800, height: 450, mobile: false, deviceScaleFactor: 0.5 }, sessionId);
-		const { frameTree } = await send("Page.getFrameTree", {}, sessionId);
-		const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
-		const ready = new Promise<void>((resolve, reject) => { loadingFrame = { ready: resolve, reject }; });
-		await Promise.all([send("Page.setDocumentContent", { frameId: frameTree.frame.id,
-			html: thumbnailDocument(html, csp),
-		}, sessionId), ready]);
-		loadingFrame = undefined;
-		const { data } = await send("Page.captureScreenshot", { format: "webp", quality: 78, fromSurface: true }, sessionId);
-		return Buffer.from(data, "base64");
-	} finally {
-		clearTimeout(timer);
-		if (browser.pid) {
-			try { if (process.platform === "win32") browser.kill(); else process.kill(-browser.pid, "SIGKILL"); }
-			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-		}
-		await closed;
-		await rm(profile, { recursive: true, force: true });
+		if (failure) throw failure;
+		return undefined;
 	}
-}
-
-function thumbnailDocument(html: string, csp: string): string {
-	const page = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">${html}`;
-	const escaped = page.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-	return `<!doctype html><style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style><iframe sandbox srcdoc="${escaped}"></iframe>`;
 }

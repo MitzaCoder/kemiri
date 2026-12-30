@@ -1364,6 +1364,8 @@ export async function startServer(options: StartServerOptions): Promise<HarnessS
 			if (!originAllowed && (required || speech || url.pathname.startsWith("/auth/")))
 				return authJson({ error: { code: "forbidden_origin" } }, 403);
 			// Optional/off signed artifacts retain the pre-auth HTTP/CORS behaviour, including disallowed Origins.
+			// A list of new pages waits its turn for the one browser that draws them.
+			if (url.pathname.startsWith("/artifacts/") && url.searchParams.has("preview")) bunServer.timeout(request, 150);
 			if (!required && url.pathname.startsWith("/artifacts/"))
 				return (
 					(await serveArtifact(request, {
