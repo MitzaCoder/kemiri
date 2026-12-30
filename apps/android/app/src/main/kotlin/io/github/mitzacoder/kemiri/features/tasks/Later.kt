@@ -25,7 +25,9 @@ internal data class LaterTarget(
 }
 
 /** An attached question always acts on the root request, even when shown on a part or in chat. */
-internal fun BoardView.laterRequest(taskId: String): BoardTask? {
+internal fun BoardView.laterRequest(taskId: String): BoardTask? = requestOf(taskId, ::task)
+
+internal fun requestOf(taskId: String, task: (String) -> BoardTask?): BoardTask? {
     var current = task(taskId) ?: return null
     val seen = hashSetOf<String>()
     while (seen.add(current.id)) {

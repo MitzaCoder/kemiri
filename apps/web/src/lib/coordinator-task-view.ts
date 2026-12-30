@@ -1,6 +1,6 @@
 import { getContext, setContext } from 'svelte';
-import type { BoardQuestion, BoardTask, ThreadSummary } from '@kemiri/protocol';
-import { scopedQuestions, scopedTasks, taskCoordinator } from './coordinators.js';
+import type { AttentionFailure, BoardQuestion, BoardTask, ThreadSummary } from '@kemiri/protocol';
+import { coordinatorRoster, scopedQuestions, scopedTasks, taskCoordinator } from './coordinators.js';
 
 export interface CoordinatorTaskView {
 	roster: readonly ThreadSummary[];
@@ -24,4 +24,13 @@ export function tasksInCoordinatorView(tasks: BoardTask[], view: CoordinatorTask
 }
 export function questionsInCoordinatorView(questions: BoardQuestion[], view: CoordinatorTaskView | undefined) {
 	return view ? scopedQuestions(questions, view.threads, view.coordinatorId, view.hidden) : questions;
+}
+
+/** Failures with a row of their own. Older servers also send the runs a visible failed task row stands for. */
+export function failuresInCoordinatorView(threads: readonly ThreadSummary[], view: Pick<CoordinatorTaskView, 'coordinatorId' | 'hidden'> | undefined, shown: readonly BoardTask[]): AttentionFailure[] {
+	const failedTasks = new Set(shown.filter(task => task.state?.kind === 'failed').map(task => task.state?.fromPartId ?? task.id));
+	return coordinatorRoster(threads)
+		.filter(thread => view?.coordinatorId !== undefined ? thread.id === view.coordinatorId : !view?.hidden.has(thread.id))
+		.flatMap(thread => thread.attentionFailures ?? [])
+		.filter(failure => !failure.taskId || !failedTasks.has(failure.taskId));
 }

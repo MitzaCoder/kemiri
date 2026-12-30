@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.tasks.rememberTaskMinuteNow
+import io.github.mitzacoder.kemiri.features.tasks.FailureRows
+import io.github.mitzacoder.kemiri.features.tasks.TaskGroup
 import io.github.mitzacoder.kemiri.features.tasks.looseQuestions
 import io.github.mitzacoder.kemiri.features.tasks.requestRows
 import io.github.mitzacoder.kemiri.features.tasks.requestAttention
@@ -167,8 +169,9 @@ internal fun TaskBoard(
     val columns = remember(visibleTasks, questions, view.showArchived, doneExpanded, onlyNeedsYou) {
         kanbanColumns(visibleTasks, questions, view.showArchived, if (doneExpanded) Int.MAX_VALUE else DONE_SHOWN, onlyNeedsYou)
     }
-    val needsYou = needsYouCount(visibleTasks, questions)
-    val loose = if (view.board == null) emptyList() else looseQuestions(Board(tasks = tasks, questions = questions, decisions = emptyList(), updatedAt = null))
+    val failures = coordinatorScope?.failures(visibleTasks).orEmpty()
+    val needsYou = needsYouCount(visibleTasks, questions, view.tasks) + failures.size
+    val loose = if (view.board == null) emptyList() else looseQuestions(questions, view.tasks)
     val archivedShown = if (view.showArchived) requestRows(tasks, requestsOnly).count { it.archived } else 0
     val columnOf = remember(columns) { columns.flatMap { column -> column.cards.map { it.task.id to column.id } }.toMap() }
     val latestColumnOf by rememberUpdatedState(columnOf)
@@ -416,13 +419,14 @@ internal fun TaskBoard(
             }
             val requests by client.adminRequests.collectAsStateWithLifecycle()
             val commands = requests.filter { it.projectId == project && it.inProgress }
-            if (loose.isNotEmpty() || commands.isNotEmpty()) {
+            if (loose.isNotEmpty() || commands.isNotEmpty() || failures.isNotEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = boardHeight * 0.4f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)
-                        .semantics { contentDescription = "Administrator commands and questions" },
+                        .semantics { contentDescription = "Administrator commands, failures and questions" },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     commands.forEach { AdminCard(context.backend, it) }
+                    if (failures.isNotEmpty()) TaskGroup { FailureRows(context, failures) }
                     loose.filter { !onlyNeedsYou || it.waitingOn != "agent" }.groupBy { it.waitingOn == "agent" }.forEach { (agentWaiting, questions) ->
                         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(if (agentWaiting) "Waiting for the agent" else "Waiting for you", style = textStyle(0.8125f, 1.4f, weight = 600), color = if (agentWaiting) colors.fgMuted else colors.accent2)

@@ -81,25 +81,19 @@ export function questionLaterTarget(board: Pick<Board, 'tasks' | 'questions'>, q
 
 type LaterAttentionScope = { kind?: string; coordinatorId?: string; questionInScope?: (question: BoardQuestion) => boolean };
 
-/** Summary rows may represent more than one request. Let the owner pick one, never postpone a whole summary. */
+/** Summary rows may stand for more than one row of the list. Let the owner pick one, never postpone a whole summary. */
 export function attentionLaterTargets(board: Board, scope: LaterAttentionScope = {}): LaterTarget[] {
- const targets = new Map<string, LaterTarget>();
- function add(target?: LaterTarget) {
-  if (!target || target.later) return;
-  targets.set('taskId' in target.target ? target.target.taskId : 'questionId' in target.target ? target.target.questionId : target.target.pullRef, target);
- }
- if (!scope.kind || scope.kind === 'question' || scope.kind === 'warning') {
-  for (const question of board.questions) {
-   if (!questionNeedsAnswer(question) || (scope.kind && scope.kind !== (question.kind === 'warning' ? 'warning' : 'question')) || scope.questionInScope?.(question) === false) continue;
-   add(questionLaterTarget(board, question));
-  }
- }
- const need = scope.kind === 'worker' ? 'failed' : scope.kind === 'steps' ? 'steps_needed' : scope.kind;
- for (const task of board.tasks) {
-  if (task.state?.group !== 'needs_you' || (need && task.state.kind !== need) || (scope.coordinatorId && taskCoordinator(task) !== scope.coordinatorId)) continue;
-  if (task.state.kind !== 'answer_needed') add(taskLaterTarget(board, task));
- }
- return [...targets.values()];
+ const need = scope.kind === 'worker' ? 'failed' : scope.kind;
+ const kindOf = (questions: readonly BoardQuestion[]) => questions.length && questions.every(question => question.kind === 'warning') ? 'warning' : 'question';
+ const requests = board.tasks.flatMap(task => {
+  if (task.parent != null || task.state?.group !== 'needs_you' || (scope.coordinatorId && taskCoordinator(task) !== scope.coordinatorId)) return [];
+  const { kind, refs } = task.state;
+  const row = kind === 'answer_needed' ? kindOf(board.questions.filter(question => refs.includes(question.id))) : kind === 'steps_needed' ? 'steps' : kind;
+  return need && need !== row ? [] : taskLaterTarget(board, task) ?? [];
+ });
+ const loose = board.questions.flatMap(question => question.taskId !== null || !questionNeedsAnswer(question) || (need && need !== kindOf([question])) || scope.questionInScope?.(question) === false
+  ? [] : questionLaterTarget(board, question) ?? []);
+ return [...requests, ...loose].filter(target => !target.later);
 }
 
 export async function writeLater(client: HarnessClient, projectId: string, target: LaterTarget, deadline: LaterDeadline, start: string) {

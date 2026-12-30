@@ -67,7 +67,7 @@ class KanbanTest {
             question("Q4", null),
             question("Q5", "T3", status = "answered"),
         )
-        assertEquals(2, needsYouCount(tasks, questions))
+        assertEquals(3, needsYouCount(tasks, questions)) // T2 is closed, so its question stands by itself.
     }
 
     @Test fun neverOffersReviewWhichIsTheAgentsCallNorWhereTheTaskAlreadyIs() {

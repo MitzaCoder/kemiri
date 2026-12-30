@@ -30,7 +30,6 @@ internal fun attentionIcon(kind: AttentionKind): LucideIcon = when (kind) {
     AttentionKind.Warning -> StatusGlyphs.TriangleAlert
     AttentionKind.Steps -> StatusGlyphs.ListChecks
     AttentionKind.Review -> StatusGlyphs.CheckCheck
-    AttentionKind.Task -> Lucide.CircleAlert
     else -> StatusGlyphs.CircleX
 }
 

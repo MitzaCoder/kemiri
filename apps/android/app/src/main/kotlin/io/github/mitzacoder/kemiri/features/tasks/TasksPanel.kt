@@ -95,8 +95,8 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
     val eligible = if (searching) sections.flatMap { it.rows }.filter { !isSettled(it.task.status) || sectionExpansion[TaskSectionId.Closed.name] == true }.map { it.task.id }.toSet() else emptySet()
     val searchHits = taskSearchHits(context, search, tasks, eligible)
     val searchRows = sections.flatMap { it.rows }.associateBy { it.task.id }
-    val loose = if (loadedBoard == null) emptyList() else looseQuestions(loadedBoard.copy(tasks = tasks, questions = questions))
-    val looseGroups = loose.groupBy { it.waitingOn == "agent" }
+    val loose = if (loadedBoard == null) emptyList() else looseQuestions(questions, view.tasks)
+    val (agentLoose, ownerLoose) = loose.partition { it.waitingOn == "agent" }
     val requestsOnly = connection.supports(HarnessFeature.REQUEST_ATTENTION)
     val partsByRequest = if (requestsOnly) taskSections(view.tasks, view.questions, includeArchived = view.showArchived)
         .flatMap { it.rows }.filter { it.task.parent != null }.groupBy { it.task.requestId ?: it.task.parent!! } else null
@@ -107,16 +107,13 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
     val familySections = if (searching) emptyList() else taskFamilySections(sections, requestsOnly).filter { it.id != TaskSectionId.Later }
     fun onLater(task: BoardTask): (() -> Unit)? = actions?.let { controller -> view.laterTarget(task)?.let { target -> { controller.open(target) } } }
     val needsYouSection = familySections.firstOrNull { it.id == TaskSectionId.NeedsYou }
-    val failedTaskIds = (if (searching) searchHits.mapNotNull { searchRows[it.id] } else needsYouSection?.rows.orEmpty())
-        .mapNotNull { row -> row.task.state?.takeIf { it.kind == "failed" }?.let { it.fromPartId ?: row.task.id } }.toSet()
-    val failures = coordinatorScope?.roster.orEmpty().filter { coordinatorScope?.includes(it.id) == true }
-        .flatMap { it.attentionFailures.orEmpty() }.filter { it.taskId !in failedTaskIds }
+    val failures = coordinatorScope?.failures((if (searching) searchHits.mapNotNull { searchRows[it.id] } else needsYouSection?.rows.orEmpty()).map { it.task }).orEmpty()
     val empty = view.loaded && tasks.isEmpty() && loose.isEmpty() && failures.isEmpty()
-    // Error or empty messages and loose questions precede the first section.
+    // Error or empty messages and questions waiting for the agent precede the first section.
     val requests by context.backend.client.adminRequests.collectAsStateWithLifecycle()
     val commands = requests.filter { it.projectId == context.route.projectId && it.inProgress }
     val needsYouIndex = commands.size + familySections.indexOf(needsYouSection) +
-        (if (view.error != null) 1 else 0) + (if (!view.loaded || empty) 1 else 0) + looseGroups.size
+        (if (view.error != null) 1 else 0) + (if (!view.loaded || empty) 1 else 0) + if (agentLoose.isNotEmpty()) 1 else 0
     var jumpToTask by remember(stateKey) { mutableStateOf<String?>(null) }
     var highlightedTask by remember(stateKey) { mutableStateOf<String?>(null) }
     var needsYouLayout by remember(stateKey) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -182,21 +179,17 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
                 Text("The coordinator adds a task for each thing you bring up. You can also add one yourself.", Modifier.padding(horizontal = 4.dp), style = TextStyles.sm, color = colors.fgSubtle)
             }
         }
-        looseGroups.forEach { (agentWaiting, questions) ->
-            item(key = "loose-$agentWaiting") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SectionTitle(if (agentWaiting) "Waiting for the agent" else "Waiting for you", questions.size, accent = !agentWaiting)
-                    questions.forEach { question ->
-                        key(question.id) {
-                            QuestionCard(
-                                context, question,
-                                askedBy = questionAskedBy(question, threads),
-                                taskLabel = questionTaskLabel(question, view::task),
-                                onOpenTask = question.taskId?.let { id -> { context.openTask(id) } },
-                            )
-                        }
-                    }
-                }
+        if (agentLoose.isNotEmpty()) item(key = "loose-agent") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionTitle("Waiting for the agent", agentLoose.size, accent = false)
+                LooseQuestions(context, agentLoose, threads, view::task)
+            }
+        }
+        if (needsYouSection == null && (ownerLoose.isNotEmpty() || failures.isNotEmpty())) item(key = "needs-you-without-tasks") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionTitle("Needs you", ownerLoose.size + failures.size, accent = true)
+                LooseQuestions(context, ownerLoose, threads, view::task)
+                if (failures.isNotEmpty()) TaskGroup { FailureRows(context, failures) }
             }
         }
         if (searching) item(key = "search-results") {
@@ -217,12 +210,6 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
                 }
             }
         }
-        if (needsYouSection == null && failures.isNotEmpty()) item(key = "standalone-failures") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionTitle("Needs you", failures.size, accent = true)
-                TaskGroup { FailureRows(context, failures) }
-            }
-        }
         val laterIndex = familySections.indexOfFirst { it.id in setOf(TaskSectionId.Todo, TaskSectionId.Closed, TaskSectionId.Blocked, TaskSectionId.Review) }
             .takeIf { it >= 0 } ?: familySections.size
         fun LazyListScope.laterGroup() {
@@ -241,7 +228,8 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
                     if (section.collapsedByDefault) FoldHeading(section.label, open, onToggle = {
                         sectionExpansion = sectionExpansion + (section.id.name to !open)
                     }, count = taskFamilyCount(section, requestsOnly), chevronFirst = false, style = TaskType.sectionTitle)
-                    else SectionTitle(section.label, taskFamilyCount(section, requestsOnly) + if (needsYou) failures.size else 0, accent = needsYou)
+                    else SectionTitle(section.label, taskFamilyCount(section, requestsOnly) + if (needsYou) ownerLoose.size + failures.size else 0, accent = needsYou)
+                    if (needsYou) LooseQuestions(context, ownerLoose, threads, view::task)
                     if (open) TaskGroup {
                         val previewTask = LocalPreviewTaskId.current
                         CompositionLocalProvider(LocalPreviewTaskId provides (highlightedTask.takeIf { needsYou } ?: previewTask)) {
@@ -305,7 +293,15 @@ private fun TasksPanelContent(context: ProjectScreenContext, search: TaskSearchS
 }
 
 @Composable
-private fun FailureRows(context: ProjectScreenContext, failures: List<AttentionFailure>) {
+private fun LooseQuestions(context: ProjectScreenContext, questions: List<BoardQuestion>, threads: List<ThreadSummary>, task: (String) -> BoardTask?) {
+    questions.forEach { question -> key(question.id) {
+        QuestionCard(context, question, askedBy = questionAskedBy(question, threads), taskLabel = questionTaskLabel(question, task),
+            onOpenTask = question.taskId?.let { id -> { context.openTask(id) } })
+    } }
+}
+
+@Composable
+internal fun FailureRows(context: ProjectScreenContext, failures: List<AttentionFailure>) {
     val scope = rememberCoroutineScope()
     var dismissing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }

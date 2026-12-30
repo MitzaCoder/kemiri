@@ -7,7 +7,7 @@ import { enqueueCoordinatorNotes, noteField, removeCoordinatorNote, type Pending
 import { isWorkerOnlyModel } from "./official-agents/provider.ts";
 import { mcpRoleExtension } from "./mcp.ts";
 import { timelineId, upsertTimelineFact } from "./task-timeline.ts";
-import { actionableFailures, boardAttention, failureAttentionRows, projectFailureAttention } from "./sidebar-attention.ts";
+import { actionableFailures, needsYouFailures, needsYouRows, projectFailureAttention, rowAttention, type FailureAttention, type NeedsYouRow } from "./sidebar-attention.ts";
 import { stateKind } from "./state-identity.ts";
 /**
  * Background threads: full coordinators of a project, started by a coordinator (or a schedule) for big, long work. The contract
@@ -570,8 +570,10 @@ export class ThreadService {
 	/** Every thread's workers, from the worker watch. */
 	#workers: WorkerSummary[] = [];
 	#board: Board | undefined;
+	#needsYouRows: NeedsYouRow[] = [];
  #beforeLaterBoard: Board | undefined;
- #legacyLaterFailures = new Map<string, ThreadSummary["attentionFailures"]>();
+	#beforeLaterRows: NeedsYouRow[] = [];
+ #legacyLaterAttention = new Map<string, Pick<ThreadSummary, "attention" | "attentionFailures">>();
 	#failureTasks: Board["tasks"] = [];
 	#storage: { removeThread(threadId: string): Promise<void> } | undefined;
 	/** Status changes are serialized, so two watch callbacks never race on one thread. */
@@ -782,17 +784,26 @@ export class ThreadService {
 		})), ...(failureEntryId === undefined ? [] : [{ ...main, updatedAt: String(failureEntryId) }])];
 		const failures = actionableFailures(this.#board?.tasks ?? [], this.#workers, failureThreads, state.acknowledgedFailures, true);
   const legacyFailures = actionableFailures(this.#failureTasks, this.#workers, failureThreads, state.acknowledgedFailures);
-  const legacyRows = failureAttentionRows(legacyFailures);
-  this.#legacyLaterFailures = new Map(summaries.map(thread => [thread.id, (thread.kind === "job" ? legacyFailures.filter(row => row.failure.threadId === thread.id) :
-   legacyRows.filter(row => row.coordinatorId === thread.id)).map(row => row.failure)]));
-		const rows = failureAttentionRows(failures);
-		const threads = summaries.filter(thread => includeArchived || !thread.archived).map(thread => {
-			const attentionFailures = (thread.kind === "job"
-				? failures.filter(row => row.failure.threadId === thread.id)
-				: rows.filter(row => row.coordinatorId === thread.id)).map(row => row.failure);
-			return { ...thread, attentionFailures, attention: { ...thread.attention!, failed: attentionFailures.length } };
+		const [rows, legacyRows] = [this.#needsYouRows, this.#beforeLaterRows];
+		this.#legacyLaterAttention = new Map(this.#withAttention(summaries, legacyRows, legacyFailures).map(({ id, attention, attentionFailures }) => [id, { attention, attentionFailures }]));
+		const threads = this.#withAttention(summaries.filter(thread => includeArchived || !thread.archived), rows, failures);
+		return { threads, failures, projectFailures: projectFailureAttention(this.#workers, failures, rows), legacyProjectFailures: projectFailureAttention(this.#workers, legacyFailures, legacyRows) };
+	}
+
+	/** Each thread's part of the list: its rows by kind, and the failures that need a row of their own. */
+	#withAttention(threads: readonly ThreadSummary[], rows: readonly NeedsYouRow[], failures: readonly FailureAttention[]): ThreadSummary[] {
+		const { own } = needsYouFailures(rows, failures);
+		return threads.map(thread => {
+			const attentionFailures = (thread.kind === "job" ? failures.filter(row => row.failure.threadId === thread.id) : own.filter(row => row.coordinatorId === thread.id)).map(row => row.failure);
+			const attention = this.#rowCounts(thread.id, thread.kind, rows);
+			return { ...thread, attentionFailures, attention: { ...attention, failed: attention.failed + attentionFailures.length } };
 		});
-		return { threads, failures, projectFailures: projectFailureAttention(this.#workers, failures), legacyProjectFailures: projectFailureAttention(this.#workers, legacyFailures) };
+	}
+
+	#rowCounts(id: string, kind: ThreadKind | undefined, rows: readonly NeedsYouRow[]) {
+		const own = rows.filter(row => (kind === "job" ? row.threadId ?? MAIN_THREAD_ID : this.coordinators.coordinatorId(row.threadId)) === id);
+		const { questions, warnings, stepsTasks: steps, reviewTasks: review } = rowAttention(own);
+		return { questions, warnings, steps, review, failed: own.filter(row => row.kind === "failed").length };
 	}
 
 	async acknowledgeFailure(failureId: string): Promise<void> {
@@ -898,18 +909,16 @@ export class ThreadService {
 		};
 	}
 
-	#summaryFields(id: string, kind: ThreadKind, activity: ProjectActivity | undefined, board = this.#board) {
+	#summaryFields(id: string, kind: ThreadKind, activity: ProjectActivity | undefined) {
 		const belongs = (threadId: string | null | undefined) => kind === "job"
 			? threadId === id : this.coordinators.coordinatorId(threadId) === id;
-		const tasks = (board?.tasks ?? []).filter(task => belongs(task.ownerThreadId));
-		const attention = boardAttention({ tasks, questions: (board?.questions ?? []).filter(q => belongs(q.threadId)) });
+		const tasks = (this.#board?.tasks ?? []).filter(task => belongs(task.ownerThreadId));
 		return {
 			kind,
 			lastReplyAt: activity?.lastReplyAt ?? null,
 			lastReplyEntryId: activity?.lastReplyEntryId ?? null,
 			openTasks: tasks.filter(task => !task.archived && task.status !== "done" && task.status !== "dropped").length,
-			attention: { questions: attention.questions, warnings: attention.warnings, steps: attention.stepsTasks ?? 0,
-				review: attention.reviewTasks, failed: 0 },
+			attention: this.#rowCounts(id, kind, this.#needsYouRows),
 		};
 	}
 
@@ -955,6 +964,8 @@ export class ThreadService {
 	boardChanged(board: Board, legacyBoard: Board = board, beforeLater: Board = board): void {
   this.#beforeLaterBoard = beforeLater;
 		this.#board = board;
+		this.#needsYouRows = needsYouRows(board);
+		this.#beforeLaterRows = beforeLater === board ? this.#needsYouRows : needsYouRows(beforeLater);
 		this.#failureTasks = legacyBoard.tasks;
 		this.#changed();
 	}
@@ -962,10 +973,7 @@ export class ThreadService {
  legacyLaterThread(thread: ThreadSummary): ThreadSummary {
   if (!this.#beforeLaterBoard || this.#beforeLaterBoard === this.#board) return thread;
   const openQuestions = this.#openQuestions(thread.id, this.#beforeLaterBoard);
-  const attentionFailures = this.#legacyLaterFailures.get(thread.id) ?? thread.attentionFailures;
-  const { attention } = this.#summaryFields(thread.id, thread.kind ?? "job", undefined, this.#beforeLaterBoard);
-  return { ...thread, openQuestions, state: threadState({ ...thread, openQuestions }),
-   ...(attentionFailures ? { attentionFailures } : {}), attention: { ...attention, failed: attentionFailures?.length ?? 0 } };
+  return { ...thread, openQuestions, state: threadState({ ...thread, openQuestions }), ...this.#legacyLaterAttention.get(thread.id) };
  }
 
 	/** Main's activity changed: it is main's status in the list. */

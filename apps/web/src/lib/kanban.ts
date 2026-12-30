@@ -150,14 +150,14 @@ export function kanbanColumns(
 }
 
 /**
- * The board header's "Needs you" count: open tasks with a question or warning waiting, plus the questions and warnings
- * that name no task.
+ * The rows under Needs you, without failures: requests that need the user, plus the questions and warnings no request
+ * stands for. The server counts the same rows (`needsYouRows`); `fixtures/needs-you.json` pins both.
  */
-export function needsYouCount(board: Pick<Board, "tasks" | "questions">, requestAttention = false): number {
+export function needsYouCount(board: Pick<Board, "tasks" | "questions">, requestAttention = false, allTasks: readonly BoardTask[] = board.tasks): number {
 	const tasks = requestRows(board.tasks, requestAttention).filter(
 		(task) => !task.archived && !isSettled(task.status) && (task.state ? task.state.group === "needs_you" : waitingOn(board.questions, task.id).some(questionNeedsAnswer)),
 	).length;
-	return tasks + looseWaiting(board).filter(questionNeedsAnswer).length;
+	return tasks + looseWaiting(board.questions, allTasks).filter(questionNeedsAnswer).length;
 }
 
 const COLUMN_SECTIONS: Record<KanbanColumnId, TaskSectionId> = {

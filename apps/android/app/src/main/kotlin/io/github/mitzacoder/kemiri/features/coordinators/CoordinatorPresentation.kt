@@ -28,6 +28,11 @@ internal data class CoordinatorTaskScope(val threads: List<ThreadSummary>, val c
     fun includes(id: String) = if (coordinator == null) id !in hidden else id == coordinator
     fun tasks(tasks: List<BoardTask>) = tasks.filter { includes(it.coordinator) }
     fun questions(questions: List<BoardQuestion>) = questions.filter { includes(coordinatorOfThread(it.threadId, threads)) }
+    /** Failures with a row of their own. Older servers also send the runs a visible failed task row stands for. */
+    fun failures(shown: List<BoardTask>): List<AttentionFailure> {
+        val failedTasks = shown.mapNotNull { task -> task.state?.takeIf { it.kind == "failed" }?.let { it.fromPartId ?: task.id } }.toSet()
+        return roster.filter { includes(it.id) }.flatMap { it.attentionFailures.orEmpty() }.filter { it.taskId !in failedTasks }
+    }
     fun externalParts(parent: BoardTask, tasks: List<BoardTask>, shown: Set<String>) =
         tasks.filter { !it.archived && it.parent == parent.id && it.coordinator != parent.coordinator && it.id !in shown }
 }
@@ -41,6 +46,9 @@ internal data class CoordinatorBadges(val needsYou: Long, val working: Boolean, 
         if (unread) add("unread reply")
     }.joinToString(", ")
 }
+
+/** Rows belong to one coordinator each, so several coordinators' numbers add up to the rows of their joint list. */
+internal fun rowsThatNeedYou(coordinators: List<ThreadSummary>): Long = coordinators.sumOf { coordinatorBadges(it).needsYou }
 
 internal fun coordinatorBadges(thread: ThreadSummary, seen: Long = 0): CoordinatorBadges {
     val count = thread.attention?.let { it.questions + it.warnings + it.steps + it.review + it.failed }

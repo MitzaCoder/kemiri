@@ -1,10 +1,10 @@
 /** Compact summaries from the watches the runtime already owns, not a board watch per client/project. */
-import { ProjectAttentionSchema, type ProjectAttention, type ProjectActivity, type Board, type WorkerSummary, type ThreadSummary, type AttentionFailure, MAIN_THREAD_ID } from "@kemiri/protocol";
+import { ProjectAttentionSchema, type ProjectAttention, type ProjectActivity, type Board, type WorkerSummary, type ThreadSummary, type AttentionFailure, type BoardQuestion, MAIN_THREAD_ID } from "@kemiri/protocol";
 import { Value } from "typebox/value";
 import { join } from "node:path";
 import { readJsonFile, writeJsonFile } from "./fs-json.ts";
-import { taskLater } from "./attention-later.ts";
-import { requestAttention } from "./request-attention.ts";
+import { attentionTaskOpen, ownerQuestionOpen, taskLater } from "./attention-later.ts";
+import { requestAttention, topRequest } from "./request-attention.ts";
 
 export const EMPTY_ATTENTION: ProjectAttention = {
 	questions: 0, warnings: 0, reviewTasks: 0, waitingTasks: 0, nextReturnAt: null,
@@ -13,7 +13,7 @@ export const EMPTY_ATTENTION: ProjectAttention = {
 	stepsTasks: 0, stepsTaskId: null,
 };
 
-/** The same attention categories as the cross-project sidebar, excluding archived projects. */
+/** Each row of the Needs you list is in exactly one category, so the sum is the number of rows. Archived projects have none. */
 export function projectNeedsYouCount(state: string, archived: boolean | undefined, activity: ProjectActivity | undefined, attention: ProjectAttention | undefined): number {
 	if (archived) return 0;
 	return (attention?.questions ?? activity?.openQuestions ?? 0) + (attention?.warnings ?? 0) +
@@ -21,36 +21,83 @@ export function projectNeedsYouCount(state: string, archived: boolean | undefine
 		(attention?.failedWorkers ?? 0) + (attention?.failedThreads ?? 0) + (attention?.stepsTasks ?? 0) + (attention?.reviewTasks ?? 0);
 }
 
-export function boardAttention(board: Pick<Board, "questions" | "tasks">, withLater = [...board.tasks, ...board.questions].some(row => row.later !== undefined)): Pick<ProjectAttention, "questions" | "warnings" | "reviewTasks" | "waitingTasks" | "nextReturnAt" | "questionTaskId" | "warningTaskId" | "reviewTaskId" | "stepsTasks" | "stepsTaskId" | "laterItems" | "nextLaterAt"> {
-	const questions = board.questions.filter((question) => !question.postponed && question.status === "open" && question.waitingOn !== "agent" && question.kind !== "warning");
-	const warnings = board.questions.filter((question) => !question.postponed && question.status === "open" && question.waitingOn !== "agent" && question.kind === "warning");
-	// Count each request once, but link to the part with the steps. Use the same priority even
-	// when the optional request state is not on the board view.
-	const { needsByRequest } = requestAttention(board.tasks, board.questions.filter(question => !question.postponed));
-	const steps: string[] = [];
-	const reviews: string[] = [];
-	for (const task of board.tasks) {
-		if (task.archived || task.parent != null || task.state?.group === "later") continue;
-		const need = needsByRequest.get(task.id);
-		const state = task.state?.fromPartId ? task.state : need?.state;
-		if (state?.kind === "steps_needed") steps.push(state.fromPartId ?? need?.task.id ?? task.id);
-		if (state?.kind === "review") reviews.push(task.id);
+/**
+ * One entry for each row of the Needs you list, so no number adds up the separate needs of one request. The clients list
+ * the same rows; `fixtures/needs-you.json` pins the rule for the server, the web and Android.
+ */
+export type NeedsYouRow = {
+	/** The most urgent need of the request, or what the taskless item is. */
+	kind: "failed" | "question" | "warning" | "steps" | "review";
+	/** Where a link goes: the part with the need, not always the request itself. */
+	taskId: string | null;
+	requestId?: string;
+	/** Whose list shows the row: the owner of the request, or the asker of a question without an open request. */
+	threadId: string | null;
+};
+
+const questionsKind = (questions: readonly BoardQuestion[]) => questions.length > 0 && questions.every(question => question.kind === "warning") ? "warning" as const : "question" as const;
+
+export function needsYouRows(board: Pick<Board, "questions" | "tasks">): NeedsYouRow[] {
+	const waiting = board.questions.filter(question => !question.postponed && ownerQuestionOpen(question));
+	// A board without lifted request states (the feature is off) still counts requests.
+	const { needsByRequest, requestsByPart } = requestAttention(board.tasks, waiting);
+	const tasksById = new Map(board.tasks.map(task => [task.id, task]));
+	const questionsByRequest = new Map<string, BoardQuestion[]>();
+	const loose: NeedsYouRow[] = [];
+	for (const question of waiting) {
+		const task = question.taskId == null ? undefined : tasksById.get(question.taskId);
+		const request = task && (requestsByPart.get(task.id) ?? (task.parent == null ? task : undefined));
+		if (request && attentionTaskOpen(request)) questionsByRequest.set(request.id, [...questionsByRequest.get(request.id) ?? [], question]);
+		else loose.push({ kind: questionsKind([question]), taskId: question.taskId, threadId: question.threadId ?? null });
 	}
+	const rows: NeedsYouRow[] = [];
+	for (const task of board.tasks) {
+		if (task.parent != null || !attentionTaskOpen(task) || task.state?.group === "later") continue;
+		const need = needsByRequest.get(task.id);
+		const state = task.state?.fromPartId ? task.state : need?.state ?? task.state;
+		const asked = questionsByRequest.get(task.id) ?? [];
+		const row = { requestId: task.id, threadId: task.ownerThreadId ?? null };
+		// Without derived states, a question comes before the stored status.
+		if (!task.state && asked.length) rows.push({ ...row, taskId: asked[0]!.taskId, kind: questionsKind(asked) });
+		else if (state?.group === "needs_you") {
+			const taskId = state.fromPartId ?? need?.task.id ?? task.id;
+			rows.push({ ...row, taskId, kind: state.kind === "failed" ? "failed" : state.kind === "steps_needed" ? "steps" : state.kind === "review" ? "review"
+				: questionsKind(asked.filter(question => state.refs.includes(question.id))) });
+		}
+	}
+	return [...rows, ...loose];
+}
+
+/** Failed requests are counted with the other failures, in `needsYouFailures`. */
+export function rowAttention(rows: readonly NeedsYouRow[]) {
+	const of = (kind: NeedsYouRow["kind"]) => rows.filter(row => row.kind === kind);
+	const [questions, warnings, steps, reviews] = [of("question"), of("warning"), of("steps"), of("review")];
+	return {
+		questions: questions.length, questionTaskId: questions[0]?.taskId ?? null,
+		warnings: warnings.length, warningTaskId: warnings[0]?.taskId ?? null,
+		stepsTasks: steps.length, stepsTaskId: steps[0]?.taskId ?? null,
+		reviewTasks: reviews.length, reviewTaskId: reviews[0]?.taskId ?? null,
+	};
+}
+
+export function boardAttention(board: Pick<Board, "questions" | "tasks">, withLater = [...board.tasks, ...board.questions].some(row => row.later !== undefined)) {
 	const waiting = board.tasks.filter((task) => task.status === "waiting" && !task.state?.liveWorkSince);
 	const dates = waiting.flatMap((task) => task.waiting?.until && Number.isFinite(Date.parse(task.waiting.until)) ? [task.waiting.until] : []);
 	dates.sort((left, right) => Date.parse(left) - Date.parse(right));
- const laterDates = [...board.tasks, ...board.questions].flatMap(row => row.later ? [row.later.until] : []).sort();
+	const laterDates = [...board.tasks, ...board.questions].flatMap(row => row.later ? [row.later.until] : []).sort();
 	return {
-  ...(withLater ? { laterItems: laterDates.length, nextLaterAt: laterDates[0] ?? null } : {}),
-		questions: questions.length, warnings: warnings.length, reviewTasks: reviews.length, waitingTasks: waiting.length,
-		nextReturnAt: dates[0] ?? null, questionTaskId: questions[0]?.taskId ?? null,
-		warningTaskId: warnings[0]?.taskId ?? null, reviewTaskId: reviews[0] ?? null,
-		stepsTasks: steps.length, stepsTaskId: steps[0] ?? null,
+		...(withLater ? { laterItems: laterDates.length, nextLaterAt: laterDates[0] ?? null } : {}),
+		...rowAttention(needsYouRows(board)), waitingTasks: waiting.length, nextReturnAt: dates[0] ?? null,
 	};
 }
 
 type FailureThread = { occurredAt?: string } & Pick<ThreadSummary, "id" | "title" | "conversationId" | "status" | "updatedAt" | "archived" | "kind" | "taskId" | "parentThreadId">;
-export type FailureAttention = { failure: AttentionFailure; sourceKey: string; coordinatorId: string; failedTaskRow: boolean };
+export type FailureAttention = {
+	failure: AttentionFailure; sourceKey: string; coordinatorId: string;
+	/** The task itself reads Failed, so its request's row stands for this run. */
+	failedTaskRow: boolean;
+	requestId?: string;
+};
 
 /** The same incident records feed the coordinator list, sidebar and Tasks panel. */
 export function actionableFailures(
@@ -75,8 +122,9 @@ export function actionableFailures(
   const later = withLater && task && taskLater({ tasks: [...tasks] }, task);
   if (later && Date.parse(occurredAt) <= Date.parse(later.since) && task.state?.group === "later") return;
 		const failedTaskRow = task?.state?.kind === "failed";
-		failures.push({ sourceKey, failedTaskRow,
-			coordinatorId: failedTaskRow ? coordinatorOf(task.ownerThreadId ?? MAIN_THREAD_ID) : coordinatorOf(threadId),
+		const request = task && topRequest(task, taskById);
+		failures.push({ sourceKey, failedTaskRow, ...(request ? { requestId: request.id } : {}),
+			coordinatorId: failedTaskRow ? coordinatorOf((request ?? task).ownerThreadId ?? MAIN_THREAD_ID) : coordinatorOf(threadId),
 			failure: { id, kind, title: source.title || source.id, threadId,
 				...(kind === "worker" ? { workerId: source.id } : {}), ...(task ? { taskId: task.id } : {}) },
 		});
@@ -90,28 +138,40 @@ export function actionableFailures(
 	return failures;
 }
 
-/** One failed task row stands for its failed runs; other failures each need a row of their own. */
-export function failureAttentionRows(failures: readonly FailureAttention[]): FailureAttention[] {
-	const failedTasks = new Set<string>();
-	return failures.filter(({ failedTaskRow, failure }) => {
-		if (!failedTaskRow || failure.taskId === undefined) return true;
-		if (failedTasks.has(failure.taskId)) return false;
-		failedTasks.add(failure.taskId);
+/**
+ * Every failure row of the list: failed requests, each standing for its failed runs, and `own`, the runs no failed
+ * request shows. A blocked task reads Failed without any failed run.
+ */
+export function needsYouFailures(rows: readonly NeedsYouRow[], failures: readonly FailureAttention[]) {
+	const requests = rows.filter(row => row.kind === "failed").map(row => ({ row, run: failures.find(({ failure }) => failure.taskId === row.taskId)?.failure }));
+	const shown = new Set(requests.map(({ row }) => row.requestId));
+	const shownTasks = new Set(requests.map(({ row }) => row.taskId));
+	const listedTasks = new Set<string>();
+	const own = failures.filter(({ failedTaskRow, failure, requestId }) => {
+		if (failure.taskId === undefined) return true;
+		if (shownTasks.has(failure.taskId) || (failedTaskRow && shown.has(requestId))) return false;
+		if (!failedTaskRow) return true;
+		if (listedTasks.has(failure.taskId)) return false;
+		listedTasks.add(failure.taskId);
 		return true;
 	});
+	return { requests, own };
 }
 
-export function projectFailureAttention(workers: readonly Pick<WorkerSummary, "status">[], failures: readonly FailureAttention[]) {
-	const rows = failureAttentionRows(failures);
-	const failedWorkers = rows.filter(row => row.failure.kind === "worker");
-	const failedJobs = rows.filter(row => row.failure.kind === "job");
-	const failedCoordinators = rows.filter(row => row.failure.kind === "coordinator");
+export function projectFailureAttention(workers: readonly Pick<WorkerSummary, "status">[], failures: readonly FailureAttention[], rows: readonly NeedsYouRow[]) {
+	const { requests, own } = needsYouFailures(rows, failures);
+	const all = [
+		...requests.map(({ row, run }) => ({ kind: run?.kind ?? "worker" as const, taskId: row.taskId, threadId: run?.threadId ?? null })),
+		...own.map(({ failure }) => ({ kind: failure.kind, taskId: failure.taskId ?? null, threadId: failure.threadId })),
+	];
+	const of = (kind: AttentionFailure["kind"]) => all.filter(row => row.kind === kind);
+	const [failedWorkers, failedJobs, failedCoordinators] = [of("worker"), of("job"), of("coordinator")];
 	return {
 		runningWorkers: workers.filter(worker => worker.status === "running").length,
-		failedWorkers: failedWorkers.length, failedWorkerTaskId: failedWorkers[0]?.failure.taskId ?? null,
-		failedThreads: failedJobs.length, failedThreadId: failedJobs[0]?.failure.threadId ?? null,
-		failedCoordinators: failedCoordinators.length, failedCoordinatorId: failedCoordinators[0]?.failure.threadId ?? null,
-		failedTaskIds: rows.flatMap(row => row.failedTaskRow && row.failure.taskId ? [row.failure.taskId] : []),
+		failedWorkers: failedWorkers.length, failedWorkerTaskId: failedWorkers[0]?.taskId ?? null,
+		failedThreads: failedJobs.length, failedThreadId: failedJobs[0]?.threadId ?? null,
+		failedCoordinators: failedCoordinators.length, failedCoordinatorId: failedCoordinators[0]?.threadId ?? null,
+		failedTaskIds: [...requests.flatMap(({ row }) => row.taskId ?? []), ...own.flatMap(({ failedTaskRow, failure }) => failedTaskRow && failure.taskId ? [failure.taskId] : [])],
 	};
 }
 
@@ -127,8 +187,8 @@ export class ProjectAttentionStore {
 		let attention: ProjectAttention | undefined;
 		try {
 			const stored = await readJsonFile(join(this.projectDir(id), "attention.json"));
-			if (Value.Check(ProjectAttentionSchema, stored) && "requestAttentionCounts" in stored && stored.requestAttentionCounts === true) {
-				const { requestAttentionCounts: _, legacyLaterAttention, pendingLaterAt, ...summary } = stored as ProjectAttention & { requestAttentionCounts: true; legacyLaterAttention?: unknown; pendingLaterAt?: unknown };
+			if (Value.Check(ProjectAttentionSchema, stored) && "needsYouRowCounts" in stored && stored.needsYouRowCounts === true) {
+				const { needsYouRowCounts: _, legacyLaterAttention, pendingLaterAt, ...summary } = stored as ProjectAttention & { needsYouRowCounts: true; legacyLaterAttention?: unknown; pendingLaterAt?: unknown };
     if (typeof pendingLaterAt === "string" && Number.isFinite(Date.parse(pendingLaterAt))) this.#pendingLater.set(id, pendingLaterAt);
     if (Value.Check(ProjectAttentionSchema, legacyLaterAttention)) this.#legacy.set(id, { ...legacyLaterAttention, runningWorkers: 0 });
 				attention = { ...summary, runningWorkers: 0 };
@@ -153,7 +213,7 @@ export class ProjectAttentionStore {
   if (JSON.stringify(previous) === JSON.stringify(next) && JSON.stringify(previousLegacy) === JSON.stringify(legacyLaterAttention) && previousPending === (pending ?? undefined)) return false;
 		this.#cache.set(id, next);
 		const write = (this.#writes.get(id) ?? Promise.resolve()).catch(() => undefined)
-			.then(() => writeJsonFile(join(this.projectDir(id), "attention.json"), { ...next, requestAttentionCounts: true, ...(legacyLaterAttention ? { legacyLaterAttention } : {}), ...(pending ? { pendingLaterAt: pending } : {}) }, 0o600))
+			.then(() => writeJsonFile(join(this.projectDir(id), "attention.json"), { ...next, needsYouRowCounts: true, ...(legacyLaterAttention ? { legacyLaterAttention } : {}), ...(pending ? { pendingLaterAt: pending } : {}) }, 0o600))
 			.catch(this.onError);
 		this.#writes.set(id, write);
 		return true;

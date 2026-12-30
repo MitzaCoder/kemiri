@@ -169,8 +169,8 @@ describe("the Tasks view", () => {
 	});
 
 	test("lists open questions that name no task on the board", () => {
-		const board: Pick<Board, "tasks" | "questions"> = { tasks: [task("T2"), task("T3")], questions };
-		expect(looseWaiting(board).map((entry) => entry.id)).toEqual(["Q5", "Q6"]);
+		expect(looseWaiting(questions, [task("T2"), task("T3")]).map((entry) => entry.id)).toEqual(["Q5", "Q6"]);
+		expect(looseWaiting(questions, [task("T2", { status: "done" }), task("T3")]).map((entry) => entry.id)).toEqual(["Q1", "Q5", "Q6"]);
 	});
 
 	test("puts a task where its need is greatest", () => {

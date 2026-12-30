@@ -37,7 +37,7 @@
 	import LandingTurn from './LandingTurn.svelte';
 	import { landingTurnPresentation, provideLandingTurn } from '#lib/landing-turn.js';
 	import CoordinatorManager from './CoordinatorManager.svelte';
-	import { COORDINATOR_COLORS, coordinatorBadges, coordinatorColor, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, saveCoordinatorPreference, scopedQuestions, scopedTasks, taskCoordinator } from '#lib/coordinators.js';
+	import { COORDINATOR_COLORS, coordinatorColor, coordinatorHref, coordinatorOfThread, coordinatorRoster, coordinatorShortcut, coordinatorStorageKey, readCoordinatorPreference, rowsThatNeedYou, saveCoordinatorPreference, scopedQuestions, scopedTasks, taskCoordinator } from '#lib/coordinators.js';
 	import { provideCoordinatorTaskView } from '#lib/coordinator-task-view.js';
 	import type { ThreadSummary, ThreadsUpdateRequest } from '@kemiri/protocol';
 	import FolderIcon from '@lucide/svelte/icons/folder';
@@ -408,7 +408,7 @@
 	let taskScope = $state<'coordinator' | 'all'>('coordinator');
 	let hiddenCoordinators = $state<Set<string>>(new Set());
 	const scopeKey = $derived(coordinatorStorageKey(backend.id, projectId, `scope:${threadId ?? 'main'}`));
-	const otherAttention = $derived(roster.filter(row => row.id !== coordinatorId).reduce((sum, row) => sum + coordinatorBadges(row).needsYou, 0));
+	const otherAttention = $derived(rowsThatNeedYou(roster.filter(row => row.id !== coordinatorId)));
 	const landingTurn = $derived(landingTurnPresentation(backend.supports('landing-turn') ? threads?.landingTurn : undefined, roster));
 	provideLandingTurn(() => ({ turn: landingTurn, threads: threadList }));
 	provideCoordinatorTaskView(() => supportsAssignment && roster.length ? { roster: [...roster, ...(threads?.archived ?? []).filter(row => row.kind === 'coordinator')], threads: threadList, coordinatorId: taskScope === 'coordinator' ? coordinatorId : undefined, hidden: hiddenCoordinators } : undefined);
@@ -552,7 +552,9 @@
 		: supportsAssignment ? (workers?.allWorkers ?? []).filter(worker => !hiddenCoordinators.has(coordinatorOfThread(worker.threadId, threadList))) : workers?.workers ?? []);
 	const taskChoices = $derived((!isThread || coordinatorChat) && supportsTaskReports && board !== undefined ? taskOptions(supportsAssignment ? scopedTasks(board.tasks, coordinatorId) : board.tasks) : undefined);
 	const adminWaiting = $derived(backend.adminRequests.filter(r=>r.projectId===projectId && r.status==='waiting').length);
-	const questionsWaiting = $derived(adminWaiting + (supportsAssignment && roster.length ? (viewingCoordinator ? coordinatorBadges(viewingCoordinator).needsYou : 0) : board?.openQuestionCount ?? 0));
+	/** The rows under Needs you in the list the Tasks button opens: this coordinator's, or everyone's. */
+	const questionsWaiting = $derived(adminWaiting + (supportsAssignment && roster.length
+		? rowsThatNeedYou(taskScope === 'all' ? roster : viewingCoordinator ? [viewingCoordinator] : []) : board?.openQuestionCount ?? 0));
 	$effect(() => {
 		const id = threadId;
 		const project = projectId;

@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
@@ -257,16 +258,17 @@ fun connectionAwayWord(status: ConnectionStatus): String? = when (status) {
     ConnectionStatus.Closed -> "stopped"
 }
 
-/**
- * The header's controls for a project route. [panel] is the open panel (a toggle closes it on a tablet); [width] is the
- * chat column's width, which decides between the inline row and the phone's menu.
- */
+/** The rows under Needs you in the list the Tasks button opens: this coordinator's, or everyone's. */
 @Composable
 internal fun rememberTaskAttentionCount(context: ProjectScreenContext): Long {
     val connection by context.backend.client.state.collectAsStateWithLifecycle()
     val threads = rememberCoordinatorThreads(context, connection.supports("task-coordinator") && connection.supports("coordinators"))
-    val coordinator = coordinatorRoster(threads).find { it.id == coordinatorOfThread(context.route.threadId, threads) }
-    if (coordinator != null) return coordinatorBadges(coordinator).needsYou
+    val requests by context.backend.client.adminRequests.collectAsStateWithLifecycle()
+    // Their cards stand at the top of the Tasks list, whichever coordinator is open.
+    val admin = requests.count { it.projectId == context.route.projectId && it.status == "waiting" }
+    val all = rememberAllCoordinators(LocalContext.current, context.route)
+    val coordinators = coordinatorRoster(threads).filter { all || it.id == coordinatorOfThread(context.route.threadId, threads) }
+    if (coordinators.isNotEmpty()) return admin + rowsThatNeedYou(coordinators)
     val board = context.board
     val taskState = connection.supports("task-state")
     val count by remember(board, taskState) {
@@ -276,9 +278,13 @@ internal fun rememberTaskAttentionCount(context: ProjectScreenContext): Long {
             else view.openQuestionCount.toLong()
         }
     }.collectAsStateWithLifecycle(remember(board) { board.view.value.openQuestionCount.toLong() })
-    return count
+    return admin + count
 }
 
+/**
+ * The header's controls for a project route. [panel] is the open panel (a toggle closes it on a tablet); [width] is the
+ * chat column's width, which decides between the inline row and the phone's menu.
+ */
 @Composable
 fun RowScope.ProjectHeaderActions(context: ProjectScreenContext, panel: Destination.Panel?, width: Dp, close: () -> Unit, tasksInTabs: Boolean, questions: Long) {
     val backend = context.backend

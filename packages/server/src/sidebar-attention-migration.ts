@@ -3,10 +3,10 @@ import { stateKind } from "./state-identity.ts";
 import { openSessionStorage } from "./session-schema.ts";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { boardView, type BoardState } from "./board.ts";
+import { boardView, seeWarningsOfClosedTasks, type BoardState } from "./board.ts";
 import { workerSummary, type WorkersState } from "./workers.ts";
 import { isThreadArchived, type StoredThreadsState } from "./threads.ts";
-import { actionableFailures, boardAttention, projectFailureAttention, EMPTY_ATTENTION } from "./sidebar-attention.ts";
+import { actionableFailures, boardAttention, needsYouRows, projectFailureAttention, EMPTY_ATTENTION } from "./sidebar-attention.ts";
 import { MAIN_THREAD_ID, type ProjectAttention, type ProjectActivity } from "@kemiri/protocol";
 
 export async function readStoredAttention(file: string, now = Date.now(), activity?: ProjectActivity): Promise<ProjectAttention> {
@@ -21,6 +21,8 @@ export async function readStoredAttention(file: string, now = Date.now(), activi
 			return record === undefined ? undefined : (await storage.document(record.id, "current", BACKGROUND_CONTEXT))?.value as T | undefined;
 		}
 		const board = await doc<BoardState>(main.id, stateKind("board"));
+		// The next opening saves this. Until then, a closed project must not count a warning no list shows.
+		if (board) seeWarningsOfClosedTasks(board, new Date(now).toISOString());
 		const view = board === undefined ? undefined : boardView(board, now, false);
 		const state = await doc<StoredThreadsState>(main.id, stateKind("threads"));
 		const threads = Object.values(state?.threads ?? {});
@@ -38,7 +40,7 @@ export async function readStoredAttention(file: string, now = Date.now(), activi
 		return {
 			...EMPTY_ATTENTION,
 			...(view === undefined ? {} : boardAttention(view)),
-			...projectFailureAttention(workers, actionableFailures(view?.tasks ?? [], workers, [...failureThreads, ...mainFailure], state?.acknowledgedFailures)),
+			...projectFailureAttention(workers, actionableFailures(view?.tasks ?? [], workers, [...failureThreads, ...mainFailure], state?.acknowledgedFailures), view === undefined ? [] : needsYouRows(view)),
 			runningWorkers: 0, // Never trust an in-flight status left by a dead process.
 		};
 	} finally {

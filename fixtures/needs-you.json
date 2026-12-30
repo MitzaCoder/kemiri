@@ -1,0 +1,1399 @@
+{
+	"about": "Synthetic. A board as the server sends it and the rows its Needs you lists show, per coordinator and for all of them. Written by packages/server/test/needs-you.test.ts.",
+	"board": {
+		"tasks": [
+			{
+				"id": "T1",
+				"revision": 1,
+				"title": "Open the web shop",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 1,
+					"updatedAt": "2026-12-15T09:03:00.000Z",
+					"updatedBy": {
+						"author": "coordinator",
+						"threadId": "main",
+						"workerId": null
+					},
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					},
+					"stepsWrittenAt": "2026-12-15T09:03:00.000Z",
+					"steps": "1. Try it at the till."
+				},
+				"snapshots": 0,
+				"order": 1,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:00:00.000Z",
+				"updatedAt": "2026-12-15T09:00:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "answer_needed",
+					"since": "2026-12-15T09:04:00.000Z",
+					"refs": [
+						"Q1"
+					],
+					"sentence": {
+						"kind": "question",
+						"text": "Answer needed: Which day should it open?",
+						"since": "2026-12-15T09:04:00.000Z",
+						"refs": [
+							"Q1"
+						],
+						"ageFormat": "none"
+					}
+				},
+				"subtaskStates": [
+					"answer_needed"
+				],
+				"subtasks": [
+					"T2"
+				],
+				"ledTo": [],
+				"blocks": [],
+				"subtaskCount": {
+					"total": 1,
+					"done": 0
+				},
+				"inProgressMinutes": 100,
+				"partsDigest": {
+					"parts": [
+						{
+							"id": "T2",
+							"parentId": "T1",
+							"title": "Choose the payment provider",
+							"state": "answer_needed",
+							"summary": "",
+							"checks": {
+								"passed": 0,
+								"failed": 0,
+								"total": 0
+							},
+							"notDoneCount": 0
+						},
+						{
+							"id": "T3",
+							"parentId": "T2",
+							"title": "Test the card reader",
+							"state": "paused",
+							"summary": "",
+							"checks": {
+								"passed": 0,
+								"failed": 0,
+								"total": 0
+							},
+							"notDoneCount": 0
+						}
+					],
+					"total": 1,
+					"done": 0,
+					"working": 0,
+					"needsOwner": 1
+				}
+			},
+			{
+				"id": "T2",
+				"revision": 1,
+				"title": "Choose the payment provider",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": "T1",
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 2,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:01:00.000Z",
+				"updatedAt": "2026-12-15T09:01:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "answer_needed",
+					"since": "2026-12-15T09:05:00.000Z",
+					"refs": [
+						"Q2"
+					],
+					"sentence": {
+						"kind": "question",
+						"text": "Answer needed: Which provider?",
+						"since": "2026-12-15T09:05:00.000Z",
+						"refs": [
+							"Q2"
+						],
+						"ageFormat": "none"
+					}
+				},
+				"subtaskStates": [
+					"paused"
+				],
+				"subtasks": [
+					"T3"
+				],
+				"ledTo": [],
+				"blocks": [],
+				"subtaskCount": {
+					"total": 1,
+					"done": 0
+				},
+				"inProgressMinutes": 99,
+				"requestId": "T1"
+			},
+			{
+				"id": "T3",
+				"revision": 1,
+				"title": "Test the card reader",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": "T2",
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 3,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:02:00.000Z",
+				"updatedAt": "2026-12-15T09:02:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"coordinatorId": "main",
+				"state": {
+					"group": "in_progress",
+					"kind": "paused",
+					"since": "2026-12-15T09:02:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "idle",
+						"text": "Paused",
+						"since": "2026-12-15T09:02:00.000Z",
+						"refs": [],
+						"ageFormat": "duration",
+						"agePrefix": " · nothing has run on it for "
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"inProgressMinutes": 98,
+				"requestId": "T1"
+			},
+			{
+				"id": "T4",
+				"revision": 1,
+				"title": "Print the labels",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": "shop",
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 4,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:07:00.000Z",
+				"updatedAt": "2026-12-15T09:07:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 0,
+				"coordinatorId": "shop",
+				"state": {
+					"group": "needs_you",
+					"kind": "answer_needed",
+					"since": "2026-12-15T09:09:00.000Z",
+					"refs": [
+						"Q4"
+					],
+					"sentence": {
+						"kind": "question",
+						"text": "Answer needed: Round or square labels?",
+						"since": "2026-12-15T09:09:00.000Z",
+						"refs": [
+							"Q4"
+						],
+						"ageFormat": "none"
+					},
+					"fromPartId": "T5",
+					"fromPartTitle": "Draw the label"
+				},
+				"subtaskStates": [
+					"answer_needed"
+				],
+				"subtasks": [
+					"T5"
+				],
+				"ledTo": [],
+				"blocks": [],
+				"subtaskCount": {
+					"total": 1,
+					"done": 0
+				},
+				"inProgressMinutes": 93,
+				"partsDigest": {
+					"parts": [
+						{
+							"id": "T5",
+							"parentId": "T4",
+							"title": "Draw the label",
+							"state": "answer_needed",
+							"summary": "",
+							"checks": {
+								"passed": 0,
+								"failed": 0,
+								"total": 0
+							},
+							"notDoneCount": 0
+						}
+					],
+					"total": 1,
+					"done": 0,
+					"working": 0,
+					"needsOwner": 1
+				}
+			},
+			{
+				"id": "T5",
+				"revision": 1,
+				"title": "Draw the label",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": "T4",
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 5,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:08:00.000Z",
+				"updatedAt": "2026-12-15T09:08:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "answer_needed",
+					"since": "2026-12-15T09:09:00.000Z",
+					"refs": [
+						"Q4"
+					],
+					"sentence": {
+						"kind": "question",
+						"text": "Answer needed: Round or square labels?",
+						"since": "2026-12-15T09:09:00.000Z",
+						"refs": [
+							"Q4"
+						],
+						"ageFormat": "none"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"inProgressMinutes": 92,
+				"requestId": "T4"
+			},
+			{
+				"id": "T6",
+				"revision": 2,
+				"title": "Repair the oven",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "done",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": "shop",
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 4,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 4,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 6,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:10:00.000Z",
+				"updatedAt": "2026-12-15T09:12:00.000Z",
+				"settledAt": "2026-12-15T09:12:00.000Z",
+				"archived": false,
+				"eventSeq": 4,
+				"timelineRevision": 3,
+				"coordinatorId": "shop",
+				"state": {
+					"group": "closed",
+					"kind": "done",
+					"since": "2026-12-15T09:12:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "done",
+						"text": "Done",
+						"since": "2026-12-15T09:12:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"inProgressMinutes": 2
+			},
+			{
+				"id": "T7",
+				"revision": 2,
+				"title": "Write the winter menu",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 7,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:14:00.000Z",
+				"updatedAt": "2026-12-15T09:14:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"later": {
+					"until": "2026-12-16T09:00:00.000Z",
+					"since": "2026-12-15T09:16:00.000Z",
+					"by": "user",
+					"times": 1
+				},
+				"coordinatorId": "main",
+				"state": {
+					"group": "later",
+					"kind": "answer_needed",
+					"since": "2026-12-15T09:15:00.000Z",
+					"refs": [
+						"Q7"
+					],
+					"sentence": {
+						"kind": "question",
+						"text": "Answer needed: Soup or salad?",
+						"since": "2026-12-15T09:15:00.000Z",
+						"refs": [
+							"Q7"
+						],
+						"ageFormat": "none"
+					},
+					"later": {
+						"until": "2026-12-16T09:00:00.000Z",
+						"since": "2026-12-15T09:16:00.000Z",
+						"by": "user",
+						"times": 1
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"inProgressMinutes": 86
+			},
+			{
+				"id": "T8",
+				"revision": 1,
+				"title": "Paint the sign",
+				"description": "",
+				"acceptance": "It is readable.",
+				"refs": [],
+				"status": "review",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": "shop",
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": true,
+							"eventsSince": 1,
+							"reasons": [
+								"Results empty at review"
+							]
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": true,
+							"eventsSince": 1,
+							"reasons": [
+								"Results empty at review"
+							]
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 8,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:17:00.000Z",
+				"updatedAt": "2026-12-15T09:17:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"coordinatorId": "shop",
+				"state": {
+					"group": "needs_you",
+					"kind": "review",
+					"since": "2026-12-15T09:17:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "review",
+						"text": "Ready for review",
+						"since": "2026-12-15T09:17:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": []
+			},
+			{
+				"id": "T9",
+				"revision": 1,
+				"title": "Order the flour",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "blocked",
+				"blockedBy": [],
+				"blockedReason": "The mill is closed.",
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 9,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:18:00.000Z",
+				"updatedAt": "2026-12-15T09:18:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 0,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "failed",
+					"since": "2026-12-15T09:18:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "failure",
+						"text": "Failed: The mill is closed.",
+						"since": "2026-12-15T09:18:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": []
+			},
+			{
+				"id": "T10",
+				"revision": 1,
+				"title": "Plan the deliveries",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 10,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:19:00.000Z",
+				"updatedAt": "2026-12-15T09:19:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 0,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "failed",
+					"since": "2026-12-15T09:20:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "failure",
+						"text": "Failed: No map data.",
+						"since": "2026-12-15T09:20:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					},
+					"fromPartId": "T11",
+					"fromPartTitle": "Draw the map"
+				},
+				"subtaskStates": [
+					"failed",
+					"failed"
+				],
+				"subtasks": [
+					"T11",
+					"T12"
+				],
+				"ledTo": [],
+				"blocks": [],
+				"subtaskCount": {
+					"total": 2,
+					"done": 0
+				},
+				"inProgressMinutes": 81,
+				"partsDigest": {
+					"parts": [
+						{
+							"id": "T11",
+							"parentId": "T10",
+							"title": "Draw the map",
+							"state": "failed",
+							"summary": "",
+							"checks": {
+								"passed": 0,
+								"failed": 0,
+								"total": 0
+							},
+							"notDoneCount": 0
+						},
+						{
+							"id": "T12",
+							"parentId": "T10",
+							"title": "Rent the van",
+							"state": "failed",
+							"summary": "",
+							"checks": {
+								"passed": 0,
+								"failed": 0,
+								"total": 0
+							},
+							"notDoneCount": 0
+						}
+					],
+					"total": 2,
+					"done": 0,
+					"working": 0,
+					"needsOwner": 2
+				}
+			},
+			{
+				"id": "T11",
+				"revision": 1,
+				"title": "Draw the map",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "blocked",
+				"blockedBy": [],
+				"blockedReason": "No map data.",
+				"parent": "T10",
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": "shop",
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 11,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:20:00.000Z",
+				"updatedAt": "2026-12-15T09:20:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 0,
+				"coordinatorId": "shop",
+				"state": {
+					"group": "needs_you",
+					"kind": "failed",
+					"since": "2026-12-15T09:20:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "failure",
+						"text": "Failed: No map data.",
+						"since": "2026-12-15T09:20:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"requestId": "T10"
+			},
+			{
+				"id": "T12",
+				"revision": 1,
+				"title": "Rent the van",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "blocked",
+				"blockedBy": [],
+				"blockedReason": "No van left.",
+				"parent": "T10",
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 0,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 12,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:21:00.000Z",
+				"updatedAt": "2026-12-15T09:21:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 0,
+				"coordinatorId": "main",
+				"state": {
+					"group": "needs_you",
+					"kind": "failed",
+					"since": "2026-12-15T09:21:00.000Z",
+					"refs": [],
+					"sentence": {
+						"kind": "failure",
+						"text": "Failed: No van left.",
+						"since": "2026-12-15T09:21:00.000Z",
+						"refs": [],
+						"ageFormat": "duration"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"requestId": "T10"
+			},
+			{
+				"id": "T13",
+				"revision": 1,
+				"title": "Bake the test bread",
+				"description": "",
+				"acceptance": null,
+				"refs": [],
+				"status": "in_progress",
+				"blockedBy": [],
+				"blockedReason": null,
+				"parent": null,
+				"foundWhile": null,
+				"related": [],
+				"writeScopes": [],
+				"workerIds": [],
+				"scheduleId": null,
+				"ownerThreadId": null,
+				"report": {
+					"now": "",
+					"results": "",
+					"next": "",
+					"revision": 0,
+					"updatedAt": null,
+					"updatedBy": null,
+					"freshness": {
+						"results": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						},
+						"next": {
+							"writtenAt": null,
+							"writtenBy": null,
+							"version": 0,
+							"coveredEventSeq": 0,
+							"approximate": false,
+							"stale": false,
+							"eventsSince": 1,
+							"reasons": []
+						}
+					}
+				},
+				"snapshots": 0,
+				"order": 13,
+				"createdBy": "user",
+				"updatedBy": "user",
+				"createdAt": "2026-12-15T09:22:00.000Z",
+				"updatedAt": "2026-12-15T09:22:00.000Z",
+				"settledAt": null,
+				"archived": false,
+				"eventSeq": 1,
+				"timelineRevision": 1,
+				"coordinatorId": "main",
+				"state": {
+					"kind": "answer_needed",
+					"group": "needs_you",
+					"since": "2026-12-15T09:23:00.000Z",
+					"refs": [
+						"Q8"
+					],
+					"sentence": {
+						"kind": "question",
+						"since": "2026-12-15T09:23:00.000Z",
+						"refs": [
+							"Q8"
+						],
+						"text": "Warning: The yeast is old.",
+						"ageFormat": "none"
+					}
+				},
+				"subtasks": [],
+				"ledTo": [],
+				"blocks": [],
+				"inProgressMinutes": 78
+			}
+		],
+		"questions": [
+			{
+				"id": "Q1",
+				"revision": 1,
+				"text": "Which day should it open?",
+				"options": [],
+				"taskId": "T1",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:04:00.000Z",
+				"answeredAt": null
+			},
+			{
+				"id": "Q2",
+				"revision": 1,
+				"text": "Which provider?",
+				"options": [],
+				"taskId": "T2",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:05:00.000Z",
+				"answeredAt": null,
+				"requestId": "T1"
+			},
+			{
+				"id": "Q3",
+				"revision": 1,
+				"kind": "warning",
+				"text": "The reader is slow.",
+				"options": [],
+				"taskId": "T3",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:06:00.000Z",
+				"answeredAt": null,
+				"requestId": "T1"
+			},
+			{
+				"id": "Q4",
+				"revision": 1,
+				"text": "Round or square labels?",
+				"options": [],
+				"taskId": "T5",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:09:00.000Z",
+				"answeredAt": null,
+				"requestId": "T4"
+			},
+			{
+				"id": "Q6",
+				"revision": 1,
+				"text": "Keep the old oven?",
+				"options": [],
+				"taskId": "T6",
+				"threadId": "shop",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:13:00.000Z",
+				"answeredAt": null
+			},
+			{
+				"id": "Q7",
+				"revision": 1,
+				"text": "Soup or salad?",
+				"options": [],
+				"taskId": "T7",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:15:00.000Z",
+				"answeredAt": null,
+				"postponed": true
+			},
+			{
+				"id": "Q8",
+				"revision": 1,
+				"kind": "warning",
+				"text": "The yeast is old.",
+				"options": [],
+				"taskId": "T13",
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:23:00.000Z",
+				"answeredAt": null
+			},
+			{
+				"id": "Q9",
+				"revision": 1,
+				"text": "Open on Sunday?",
+				"options": [],
+				"taskId": null,
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:24:00.000Z",
+				"answeredAt": null
+			},
+			{
+				"id": "Q10",
+				"revision": 1,
+				"kind": "warning",
+				"text": "The night run used a lot.",
+				"options": [],
+				"taskId": null,
+				"threadId": "night-run",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:25:00.000Z",
+				"answeredAt": null
+			},
+			{
+				"id": "Q11",
+				"revision": 2,
+				"text": "Is the price right?",
+				"options": [],
+				"taskId": null,
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:26:00.000Z",
+				"answeredAt": null,
+				"exchanges": [
+					{
+						"author": {
+							"author": "user",
+							"threadId": null,
+							"workerId": null
+						},
+						"text": "Which price?",
+						"at": "2026-12-15T10:00:00.000Z"
+					}
+				],
+				"waitingOn": "agent"
+			},
+			{
+				"id": "Q12",
+				"revision": 2,
+				"text": "New aprons?",
+				"options": [],
+				"taskId": null,
+				"threadId": "main",
+				"status": "open",
+				"answer": null,
+				"askedAt": "2026-12-15T09:27:00.000Z",
+				"answeredAt": null,
+				"later": {
+					"until": "2026-12-16T09:00:00.000Z",
+					"since": "2026-12-15T09:28:00.000Z",
+					"by": "user",
+					"times": 1
+				},
+				"postponed": true
+			},
+			{
+				"id": "Q5",
+				"revision": 2,
+				"kind": "warning",
+				"text": "The oven runs hot.",
+				"options": [],
+				"taskId": "T6",
+				"threadId": "shop",
+				"status": "answered",
+				"answer": "Seen when the task was closed.",
+				"askedAt": "2026-12-15T09:11:00.000Z",
+				"answeredAt": "2026-12-15T10:30:00.000Z"
+			}
+		],
+		"decisions": [],
+		"updatedAt": "2026-12-15T10:30:00.000Z"
+	},
+	"threads": [
+		{
+			"id": "main",
+			"kind": "coordinator",
+			"main": true,
+			"title": "General",
+			"attentionFailures": [
+				{
+					"id": "[\"[\\\"worker\\\",\\\"main\\\",\\\"price-check\\\"]\",1,\"2026-12-15T09:50:00.000Z\"]",
+					"kind": "worker",
+					"title": "price-check",
+					"threadId": "main",
+					"workerId": "price-check"
+				}
+			]
+		},
+		{
+			"id": "shop",
+			"kind": "coordinator",
+			"main": false,
+			"title": "Shop",
+			"parentThreadId": "main",
+			"attentionFailures": [
+				{
+					"id": "[\"[\\\"job\\\",\\\"night-run\\\",\\\"night-run\\\"]\",3,\"2026-12-15T09:50:00.000Z\"]",
+					"kind": "job",
+					"title": "Night run",
+					"threadId": "night-run"
+				}
+			]
+		},
+		{
+			"id": "night-run",
+			"kind": "job",
+			"main": false,
+			"title": "Night run",
+			"parentThreadId": "shop",
+			"attentionFailures": []
+		}
+	],
+	"expected": {
+		"rows": {
+			"all": 11,
+			"main": 6,
+			"shop": 5
+		},
+		"attention": {
+			"questions": 4,
+			"warnings": 2,
+			"steps": 0,
+			"review": 1,
+			"failedWorkers": 3,
+			"failedThreads": 1,
+			"later": 2
+		}
+	}
+}

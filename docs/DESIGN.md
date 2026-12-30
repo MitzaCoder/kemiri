@@ -2917,22 +2917,55 @@ Feature `project-repository` adds optional `ProjectSummary.repository`: true if 
 contains `.git` (file or directory) or `.jj`. The server caches detection by path and refreshes it on project list;
 clients treat the absent field as a repository so older backends keep showing code-related settings.
 
-Feature `sidebar-attention` adds optional `ProjectSummary.attention`: separate open question/warning counts,
-Your steps, review and waiting counts with the next return instant, failed workers/threads and all running workers.
-The steps count and first task ID are optional for compatibility. Review and Your steps each count requests, not
-parts. A request counts once in its most urgent state. Question and warning counts still count each open item
-waiting on the owner, and the first question, warning and steps links open the actual item, even on a part.
-The existing activity supplies coordinator
+**One rule for every Needs you number (T871).** A number is the count of rows the Needs you list shows for the same
+scope, never a sum of single needs. A request is one row in its most urgent state, and the needs of its parts lift into
+it. A question or warning without an open request is one row. So is a failure no failed request stands for. Postponed
+items and questions waiting on an agent are not rows. Rows belong to the request's coordinator, whoever asked, so the
+numbers of all coordinators add up to the number for the project. `needsYouRows` and `needsYouFailures` in
+`packages/server/src/sidebar-attention.ts` make the count once. The wire keeps its fields: questions, warnings, steps,
+review and failed are now a partition of the rows, so any app that adds them up, old or new, gets the number of rows.
+A blocked task reads Failed and counts with the failures. `fixtures/needs-you.json`, written by the server's test, pins
+the rows for the server, the web list and the Android list.
+
+| Number | Counts |
+| --- | --- |
+| Tasks button and tab (web, Android), capped at 9+ | Rows of the list it opens: the open chat's coordinator, or all with All coordinators chosen. Plus administrator requests waiting in the project. Hiding a coordinator or a task filter does not lower it |
+| Coordinator rows in the sidebar, the drawer, the switcher and Manage (state word) | Rows of that coordinator |
+| Pill beside the chat title | Other coordinators with at least one row (coordinators, not rows) |
+| “N need attention in other coordinators” under the list | Rows of the other coordinators |
+| Needs you heading in the list | Rows on show in this scope: questions without a request, requests, failures |
+| Needs you filter on the board | The same rows, after the board's own filters |
+| Project row and rail | Rows of the whole project |
+| Needs you in the sidebar and drawer, web tab title, favicon and installed-app badge | Rows of all projects, plus administrator and pull requests; Android's drawer adds administrator requests |
+| Android launcher number and notification subtext, `needsYouTotal` in pushes | Rows of all projects, plus pull requests |
+| Pull requests' “last thing left” | Rows of all projects and pull requests |
+| “K needs you” on a request, background jobs needing you | Direct parts, jobs. These count parts and jobs by name, not rows |
+
+Closing a task as done or dropped, by anyone and with its parts, settles its open warnings as seen: no list shows a closed
+task, so there was nowhere to acknowledge them. The text stays in the task's record. Warnings left behind by older servers
+are settled when the project opens. A warning raised after the close is new and gets a row. An open question on a closed
+task is never answered by the server; it is listed by itself with its task's name until the owner answers it.
+
+Older apps show the right numbers, because they add up the same fields. An older app still does not list a question on a
+closed task, and an older Android drawer counts an open project from its own board, where parts count separately. A new
+app on an older server shows that server's numbers.
+
+Feature `sidebar-attention` adds optional `ProjectSummary.attention`: question, warning, Your steps and review counts
+as above, waiting counts with the next return instant, failed workers/threads and all running workers.
+The steps count and first task ID are optional for compatibility. The first question, warning and steps links open the
+actual item, even on a part. The existing activity supplies coordinator
 state and unread replies. Summaries are computed by the existing server board/worker/thread watches, persisted
 beside activity and pushed through `project.state`; clients never watch every project's board. Missing summaries
-retain the older activity-only behaviour. On upgrade, missing summaries and caches from before request-level
+retain the older activity-only behaviour. On upgrade, missing summaries and caches from before row
 counts are rebuilt once from durable documents, without opening Harnesses or starting agents.
 A closed project's next waiting deadline has a small server timer: only when due does it open that project and let
 the board's existing return-to-review transaction run. Archived projects never arm this timer.
 
 The sidebar gathers questions, warnings, failures, Your steps and reviews across backends in a warm, borderless
-**Needs you** tint (T655), with a count pill for outstanding actions (not just rows). Each item is one line: its kind
-icon, its words (for example “1 question” or “2 with your steps”), the project name in muted text, and the always
+**Needs you** tint (T655). Each line is one kind of need in one project and the pill is the sum of the lines, which is the
+number of rows in those projects' lists. The lines stay kinds because a row per request would copy the whole list. They
+name requests by what is needed, not single questions: its kind
+icon, its words (for example “1 to answer”, “3 failed” or “2 with your steps”), the project name in muted text, and the always
 visible Later clock at the right; the warm tint replaces the old border, shadow and jump arrow. Three rows show, with a
 keyboard-accessible “N more” disclosure; empty means no panel. Questions and failures lead, then steps, then reviews.
 A steps or review row opens the first matching task when known; otherwise it opens the project. Waiting tasks are not
@@ -2972,9 +3005,9 @@ multiple matches open a chooser first. Pull requests keep their own Later and Br
 
 **Actionable failures (T473).** The coordinator Tasks badge and project sidebar use the same server failure
 selection. Failed workers and jobs with a task count only while that task is open and unarchived. Taskless failed
-workers count until released or acknowledged; taskless failed jobs count until archived or acknowledged. Multiple
-failed runs represented by the same failed task row count once. Web and Android show outstanding failures without
-a visible failed task row in the Tasks list's **Needs you**, even when a search or filter hides their task.
+workers count until released or acknowledged; taskless failed jobs count until archived or acknowledged. One failed
+request stands for the failed runs of all its parts, and `attentionFailures` carries only the others. Web and Android
+list those in **Needs you**, in the list and above the board's columns.
 The row opens the worker transcript or thread. **Dismiss** acknowledges that exact run across devices without
 changing the task, releasing a worker, or deleting its transcript. A later failure can surface again. Closed projects'
 old attention caches are rebuilt once using the same rule without opening a Harness. Transcript status and history
@@ -7861,8 +7894,8 @@ Decided with the user on 2026-11-06. Web only; protocol addition: the optional `
   Blocked, Ready for review, Waiting, Done columns remain. Closed holds done and dropped tasks (dropped
   ones greyed and struck through), newest first, the 12 newest then "Show N more"; archived ones only with "Show
   archived". Derived Needs you tasks are tinted like their list row; the toolbar counts/filters that group plus
-  questions about no task. Older backends keep question/warning filtering within stored-status columns. Questions
-  about no task sit above the columns. No swimlanes.
+  questions without an open request and failures. Older backends keep question/warning filtering within stored-status columns.
+  Those questions and failures sit above the columns. No swimlanes.
 - **Sorting.** To do by the board's `order`, which is the user's priority (drag within To do, or the menu's "To the
   top / Up one / Down one"); Working by time in progress, longest first; Ready for review by how long it has waited,
   longest first (`updatedAt`); Blocked by order; Done by when it closed.
@@ -7970,7 +8003,7 @@ questions and warnings cannot fold away), including the old counts.
 
 **Request rows on web and Android (T459, T460).** With `request-attention`, Needs you has one row per request. A row uses the
 server's highest-priority owner need, names the part that raised it and links to its question, steps or failure
-on that part. There are no extra part rows or pointers in Needs you. In progress, To do and Waiting show the
+on that part. Questions and warnings without an open request come first under the same heading, failures last. There are no extra part rows or pointers in Needs you. In progress, To do and Waiting show the
 existing parts bar. Unfolding a request lists running and attention parts first, then other unfinished or dropped
 parts. Below them, up to three muted, checked titles open their own tasks. Show more reveals the remaining
 finished titles in place and Show fewer restores the preview. The list uses digest order (including archived
@@ -12535,7 +12568,7 @@ known cross-backend Needs you total in Android's `Notification.number` via
 normal private card's subtext displays the count when message details are on.
 Channels, badge settings, notification permission and public lock-screen
 versions are unchanged. The count comes from project attention summaries (the
-web sidebar's categories), not from the number of delivered cards. Archived
+rows of their Needs you lists), not from the number of delivered cards. Archived
 projects and quiet waiting/working states contribute nothing. The app caches
 one count per configured backend, updates it from the live project catalogue,
 and silently updates existing cards. With no connected catalogue, a newer

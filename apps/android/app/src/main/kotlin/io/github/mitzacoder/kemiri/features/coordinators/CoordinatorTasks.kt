@@ -117,7 +117,7 @@ private fun CoordinatorScopeChip(
     val selector = LocalCoordinatorTaskScope.current ?: return
     val showAll = LocalShowAllCoordinators.current
     if (selector.coordinator != null) {
-        val count = selector.roster.filter { it.id != selector.coordinator }.sumOf { coordinatorBadges(it).needsYou }
+        val count = rowsThatNeedYou(selector.roster.filter { it.id != selector.coordinator })
         if (count > 0 && showAll != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("$count need you in other coordinators", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted)
             TextButton(onClick = showAll, modifier = Modifier.heightIn(min = 48.dp)) { Text("Show all") }

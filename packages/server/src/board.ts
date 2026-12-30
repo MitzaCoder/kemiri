@@ -2282,6 +2282,21 @@ export function touchByHarness(state: BoardState, task: BoardTask, status: Board
 	state.updatedAt = now;
 }
 
+/**
+ * No list shows a closed task, so nobody could acknowledge its warnings: closing it counts as having seen them. The text
+ * stays in the task's record. A warning raised after the close is new and waits in the list, like an open question.
+ */
+export function seeWarningsOfClosedTasks(state: BoardState, now: string): number {
+	const closedAt = new Map(state.tasks.filter(isSettled).map(task => [task.id, task.settledAt ?? task.updatedAt]));
+	const warnings = state.questions.filter(question => {
+		const at = question.taskId === null ? undefined : closedAt.get(question.taskId);
+		return question.kind === "warning" && question.status === "open" && laterQuestionAllowed(question) && at !== undefined
+			&& (question.exchanges?.at(-1)?.at ?? question.askedAt) <= at;
+	});
+	for (const { id } of warnings) settleQuestion(state, { questionId: id, answer: "Seen when the task was closed.", now, actor: "harness" });
+	return warnings.length;
+}
+
 /** What became of a worker that runs a task. */
 export type WorkerMove = { kind: "spawned"; workerId: string } | { kind: "failed"; workerId: string; reason: string };
 
@@ -3363,6 +3378,8 @@ export class BoardService {
      if (notices.length) this.#options.log(`board task-state migration: ${notices.join("; ")}`);
     }, { statusLabels, skipPartRepair: true });
    }
+			// Warnings left on closed tasks by a server that did not settle them.
+			seeWarningsOfClosedTasks(state, this.#iso());
 			state.lastReportSweep ??= this.#options.now();
    if (state.taskActivityEnabled) for (const task of state.tasks) {
     const tracking = activityTracking(state, task.id);
@@ -3428,6 +3445,7 @@ export class BoardService {
 		}
   normalizeLater(state);
   if (!options?.skipPartRepair) repairTaskParts(state, now);
+		seeWarningsOfClosedTasks(state, now);
 		if (this.#options.notifications && by.author === "coordinator") {
 			const reviewed = state.tasks.filter(task => task.parent == null && task.status === "review" && before.get(task.id) !== "review");
 			if (reviewed.length) {

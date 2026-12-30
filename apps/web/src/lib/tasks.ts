@@ -1,3 +1,4 @@
+import { laterRequest } from "./attention-later.js";
 import { questionNeedsAnswer } from "./question-clarify.js";
 import { compareTaskStates, taskStateLabel, taskStateStatus } from "./task-state.js";
 import { firstReportLine, markdownText } from "@kemiri/protocol";
@@ -247,12 +248,16 @@ export function waitingOn(questions: readonly BoardQuestion[], taskId: string): 
 	return [...open.filter(isWarning), ...open.filter((question) => !isWarning(question))];
 }
 
-/** Open questions and warnings that name no task on the board; the Tasks view answers them where it lists tasks. */
-export function looseWaiting(board: Pick<Board, "tasks" | "questions">): BoardQuestion[] {
-	const known = new Set(board.tasks.map((task) => task.id));
-	const open = board.questions.filter(
-		(question) => question.status === "open" && !question.postponed && (question.taskId === null || !known.has(question.taskId)),
-	);
+/**
+ * Open questions and warnings no request row stands for: about no task, or about a closed or missing one. The Tasks view
+ * answers them where it lists tasks. `tasks` is the whole board, so another coordinator's request still counts as one.
+ */
+export function looseWaiting(questions: readonly BoardQuestion[], tasks: readonly BoardTask[]): BoardQuestion[] {
+	const open = questions.filter((question) => {
+		if (question.status !== "open" || question.postponed) return false;
+		const request = question.taskId === null ? undefined : laterRequest(tasks, question.taskId);
+		return !request || request.archived || isSettled(request.status);
+	});
 	return [...open.filter(isWarning), ...open.filter((question) => !isWarning(question))];
 }
 

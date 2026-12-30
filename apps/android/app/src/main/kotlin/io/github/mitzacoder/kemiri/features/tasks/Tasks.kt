@@ -156,13 +156,19 @@ private fun warningsFirst(questions: List<BoardQuestion>) = questions.filter(::i
 fun waitingOn(questions: List<BoardQuestion>, taskId: String): List<BoardQuestion> =
     warningsFirst(questions.filter { it.status == "open" && it.waitingOn != "agent" && it.postponed != true && it.taskId == taskId })
 
-/** Open questions and warnings that name no task on the board; the Tasks view answers them where it lists tasks. */
-fun looseQuestions(board: Board): List<BoardQuestion> {
-    val known = board.tasks.mapTo(HashSet()) { it.id }
-    return warningsFirst(board.questions.filter { it.status == "open" && it.postponed != true && (it.taskId == null || it.taskId !in known) })
+/**
+ * Open questions and warnings no request row stands for: about no task, or about a closed or missing one. The Tasks view
+ * answers them where it lists tasks. [tasks] is the whole board, so another coordinator's request still counts as one.
+ */
+fun looseQuestions(questions: List<BoardQuestion>, tasks: List<BoardTask>): List<BoardQuestion> {
+    val byId = tasks.associateBy { it.id }
+    return warningsFirst(questions.filter { question ->
+        val request = question.taskId?.let { requestOf(it, byId::get) }
+        question.status == "open" && question.postponed != true && (request == null || request.archived || isSettled(request.status))
+    })
 }
 
-fun looseWaiting(board: Board): List<BoardQuestion> = looseQuestions(board).filter { it.waitingOn != "agent" }
+fun looseWaiting(questions: List<BoardQuestion>, tasks: List<BoardTask>): List<BoardQuestion> = looseQuestions(questions, tasks).filter { it.waitingOn != "agent" }
 
 /** Task IDs in their natural order: T2 before T10. */
 val taskIdOrder: Comparator<String> = Comparator { left, right ->

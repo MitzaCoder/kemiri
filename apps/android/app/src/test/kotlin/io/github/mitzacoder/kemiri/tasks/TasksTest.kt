@@ -73,8 +73,8 @@ class TasksTest {
     @Test fun listsATasksOpenQuestionsWithWarningsFirst() {
         assertEquals(listOf("Q2", "Q3"), waitingOn(questions, "T3").map { it.id })
         assertEquals(emptyList<BoardQuestion>(), waitingOn(questions, "T5"))
-        val board = Board(tasks = listOf(task("T2"), task("T3")), questions = questions, decisions = emptyList(), updatedAt = null)
-        assertEquals(listOf("Q5", "Q6"), looseWaiting(board).map { it.id })
+        assertEquals(listOf("Q5", "Q6"), looseWaiting(questions, listOf(task("T2"), task("T3"))).map { it.id })
+        assertEquals(listOf("Q1", "Q5", "Q6"), looseWaiting(questions, listOf(task("T2", "done"), task("T3"))).map { it.id })
     }
 
     @Test fun putsATaskWhereItsNeedIsGreatest() {

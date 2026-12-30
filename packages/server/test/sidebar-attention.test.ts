@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Board, WorkerSummary, ProjectAttention, ThreadSummary } from "@kemiri/protocol";
-import { actionableFailures, boardAttention, failureAttentionRows, projectFailureAttention, projectNeedsYouCount, EMPTY_ATTENTION, ProjectAttentionStore } from "../src/sidebar-attention.ts";
+import { actionableFailures, boardAttention, needsYouFailures, needsYouRows, projectFailureAttention, projectNeedsYouCount, EMPTY_ATTENTION, ProjectAttentionStore } from "../src/sidebar-attention.ts";
 import { createSetup, TestClient, type TestSetup } from "./support.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -22,7 +22,7 @@ test("launcher total counts the sidebar categories, not active or quiet work", (
 	expect(projectNeedsYouCount("failed", true, undefined, attention)).toBe(0);
 });
 
-test("questions and warnings are separate; only review and dated waits count", () => {
+test("questions and warnings are separate, and a question on a reviewed task is one item; only review and dated waits count", () => {
 	const summary = boardAttention({
 		questions: [
 			{ status: "open", taskId: "T1" }, { status: "open", kind: "warning", taskId: "T2" },
@@ -35,7 +35,7 @@ test("questions and warnings are separate; only review and dated waits count", (
 			{ status: "done", waiting: { until: "2026-11-10T08:00:00Z" } },
 		],
 	} as Board);
-	expect(summary).toEqual({ questions: 1, warnings: 1, reviewTasks: 1, waitingTasks: 3, nextReturnAt: "2026-11-16T08:00:00Z", questionTaskId: "T1", warningTaskId: "T2", reviewTaskId: "T1", stepsTasks: 0, stepsTaskId: null });
+	expect(summary).toEqual({ questions: 1, warnings: 1, reviewTasks: 0, waitingTasks: 3, nextReturnAt: "2026-11-16T08:00:00Z", questionTaskId: "T1", warningTaskId: "T2", reviewTaskId: null, stepsTasks: 0, stepsTaskId: null });
 });
 
 test("steps count once instead of review, using the board’s attention precedence and order", () => {
@@ -64,7 +64,7 @@ test("failed workers and jobs only count on open tasks or without a task", () =>
 	const tasks = [
 		{ id: "T1", status: "done" }, { id: "T2", status: "dropped" },
 		{ id: "T3", status: "todo", archived: true },
-		{ id: "T4", status: "blocked", state: { kind: "failed" }, ownerThreadId: "shop" },
+		{ id: "T4", status: "blocked", state: { kind: "failed", group: "needs_you" }, ownerThreadId: "shop" },
 		{ id: "T5", status: "blocked" },
 	] as Board["tasks"];
 	const worker = (id: string, taskId: string | null, status = "failed") =>
@@ -77,9 +77,11 @@ test("failed workers and jobs only count on open tasks or without a task", () =>
 		{ id: "shop", kind: "coordinator", status: "idle" } as ThreadSummary];
 	const failures = actionableFailures(tasks, workers, threads);
 	expect(failures.map(row => row.failure.title)).toEqual(["open", "loose", "open-job", "another-job", "loose-job"]);
-	expect(failureAttentionRows(failures).map(row => row.failure.title)).toEqual(["open", "loose", "another-job", "loose-job"]);
+	const rows = needsYouRows({ tasks, questions: [] });
+	expect(needsYouFailures([], failures).own.map(row => row.failure.title)).toEqual(["open", "loose", "another-job", "loose-job"]);
+	expect(needsYouFailures(rows, failures).own.map(row => row.failure.title)).toEqual(["loose", "another-job", "loose-job"]);
 	expect(failures.find(row => row.failure.title === "open")?.coordinatorId).toBe("shop");
-	expect(projectFailureAttention(workers, failures)).toMatchObject({ runningWorkers: 1, failedWorkers: 2, failedWorkerTaskId: "T4", failedThreads: 2, failedThreadId: "another-job" });
+	expect(projectFailureAttention(workers, failures, rows)).toMatchObject({ runningWorkers: 1, failedWorkers: 2, failedWorkerTaskId: "T4", failedThreads: 2, failedThreadId: "another-job" });
 	const loose = failures.find(row => row.failure.title === "loose")!;
 	const acknowledged = { [loose.sourceKey]: loose.failure.id };
 	expect(actionableFailures(tasks, workers, threads, acknowledged).some(row => row.failure.title === "loose")).toBe(false);

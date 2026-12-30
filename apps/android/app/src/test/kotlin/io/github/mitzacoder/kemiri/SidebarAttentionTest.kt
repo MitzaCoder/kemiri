@@ -59,11 +59,11 @@ class SidebarAttentionTest {
         val question = io.github.mitzacoder.kemiri.tasks.question("Q1", part.id).copy(threadId = "shop")
         val view = BoardView(Board(tasks = listOf(root, part, review), questions = listOf(question), decisions = emptyList(), updatedAt = null))
         val threads = listOf(thread("main"), thread("shop", order = 1))
-        assertEquals(listOf("T1"), drawerLaterTargets(view, AttentionKind.Question, "shop", threads).map { it.id })
+        // The request's coordinator shows the row, whoever asked.
+        assertEquals(listOf("T1"), drawerLaterTargets(view, AttentionKind.Question, "main", threads).map { it.id })
         assertEquals(listOf("T3"), drawerLaterTargets(view, AttentionKind.Review, "shop", threads).map { it.id })
-        assertTrue(drawerLaterTargets(view, AttentionKind.Question, "main", threads).isEmpty())
+        assertTrue(drawerLaterTargets(view, AttentionKind.Question, "shop", threads).isEmpty())
         assertEquals(setOf("T1", "T3"), drawerLaterTargets(view, null, null, threads).map { it.id }.toSet())
-        assertEquals(setOf("T1", "T3"), drawerLaterTargets(view, AttentionKind.Task).map { it.id }.toSet())
         assertTrue(drawerLaterTargets(view, AttentionKind.Steps, null, threads).isEmpty())
     }
 
@@ -74,7 +74,6 @@ class SidebarAttentionTest {
         assertTrue(attentionCanLater(link(AttentionKind.Warning)))
         assertTrue(attentionCanLater(link(AttentionKind.Review)))
         assertTrue(attentionCanLater(link(AttentionKind.Steps)))
-        assertTrue(attentionCanLater(link(AttentionKind.Task)))
         assertTrue(attentionCanLater(link(AttentionKind.Worker, taskId = "T1")))
         assertFalse(attentionCanLater(link(AttentionKind.Worker)))
         assertFalse(attentionCanLater(link(AttentionKind.Thread)))
@@ -109,7 +108,7 @@ class SidebarAttentionTest {
     @Test fun allSignalsAreCountedOnceAndArchivedProjectsAreExcluded() {
         val all = project("all", empty.copy(questions = 1, warnings = 2, failedWorkers = 3, failedThreads = 1, stepsTasks = 2, reviewTasks = 4)).copy(activity = ProjectActivity("failed", 0, null, null))
         assertEquals(14L, attentionCount(all))
-        assertEquals(AttentionKind.entries.filter { it != AttentionKind.Task }, projectAttentionActions(all).map { it.kind })
+        assertEquals(AttentionKind.entries.toList(), projectAttentionActions(all).map { it.kind })
         assertEquals(0L, attentionCount(all.copy(archived = true)))
     }
 
@@ -122,20 +121,10 @@ class SidebarAttentionTest {
         assertEquals("☷", sidebarStatus(project, projectStatus(project, 0)).glyph)
     }
 
-    @Test fun loadedBoardKeepsTheStepsRowAndDoesNotCountItTwice() {
-        val steps = io.github.mitzacoder.kemiri.tasks.task("T4", "review").copy(state = BoardTaskState("needs_you", "steps_needed", "now", emptyList()))
-        val review = io.github.mitzacoder.kemiri.tasks.task("T5", "review").copy(state = BoardTaskState("needs_you", "review", "now", emptyList()))
-        val project = project("shop", empty.copy(stepsTasks = 1, stepsTaskId = "T4", reviewTasks = 1, reviewTaskId = "T5"))
-        val board = Board(tasks = listOf(steps, review), questions = emptyList(), decisions = emptyList(), updatedAt = null)
-        val actions = projectAttentionActions(project, board)
-        assertEquals(2L, attentionCount(project, board))
-        assertEquals(AttentionAction(AttentionKind.Steps, 1, "1 with your steps", "T4"), actions.single { it.kind == AttentionKind.Steps })
-        assertEquals(1L, actions.single { it.kind == AttentionKind.Task }.count)
-    }
 
     @Test fun oldServersUseActivityButInventNoTaskTotals() {
         val old = project("old").copy(activity = ProjectActivity("failed", 0, null, null, openQuestions = 2))
-        assertEquals(listOf("2 questions", "Main chat failed"), projectAttentionActions(old).map { it.label })
+        assertEquals(listOf("2 to answer", "Main chat failed"), projectAttentionActions(old).map { it.label })
         assertEquals(3L, attentionCount(old))
         assertTrue(projectAttentionActions(project("empty", empty)).isEmpty())
     }
@@ -149,42 +138,8 @@ class SidebarAttentionTest {
         assertEquals("Working · 2 workers", sidebarStatus(working, projectStatus(working, 0)).label)
     }
 
-    @Test fun loadedDerivedBoardCountsTasksOnceAndDoesNotCountWaitingAsNeedsYou() {
-        val tasks = listOf(
-            io.github.mitzacoder.kemiri.tasks.task("T1").copy(state = BoardTaskState("needs_you", "failed", "now", emptyList())),
-            io.github.mitzacoder.kemiri.tasks.task("T2").copy(state = BoardTaskState("needs_you", "review", "now", emptyList())),
-            io.github.mitzacoder.kemiri.tasks.task("T3").copy(state = BoardTaskState("waiting", "blocked_by_task", "now", listOf("T1"))),
-        )
-        val board = Board(tasks = tasks, questions = listOf(io.github.mitzacoder.kemiri.tasks.question("Q1", "T1")), decisions = emptyList(), updatedAt = null)
-        val project = project("bakery", empty.copy(questions = 1, failedWorkers = 1, reviewTasks = 1))
-        val links = needsYouLinks(listOf(BackendAttentionProjects("b", "Bakery", listOf(project), mapOf(project.id to board))))
-        assertEquals(2L, links.single().action.count)
-        assertEquals("2 need you", links.single().action.label)
-        assertEquals(2L, attentionCount(project, board))
-    }
 
-    @Test fun mascotUsesUrgentStateWithinAggregateAttentionInsteadOfFirstTaskOrder() {
-        val review = io.github.mitzacoder.kemiri.tasks.task("T1").copy(state = BoardTaskState("needs_you", "review", "now", emptyList()))
-        val failed = io.github.mitzacoder.kemiri.tasks.task("T2").copy(state = BoardTaskState("needs_you", "failed", "now", emptyList()))
-        val board = Board(tasks = listOf(review, failed), questions = emptyList(), decisions = emptyList(), updatedAt = null)
-        val project = project("bakery", empty)
-        assertEquals(io.github.mitzacoder.kemiri.ui.components.TaskMascotKind.Failed, projectMascotKind(project, board))
-        assertEquals(AttentionNumberTone.Bad, projectAttentionTone(project, board))
-        assertEquals(AttentionNumberTone.Calm, projectAttentionTone(project, board.copy(tasks = listOf(review))))
-        assertNull(projectMascotKind(project.copy(archived = true), board))
-    }
 
-    @Test fun actionableFailuresAddStandaloneRowsWithoutRepeatingFailedTasks() {
-        val failed = io.github.mitzacoder.kemiri.tasks.task("T1")
-            .copy(state = BoardTaskState("needs_you", "failed", "now", emptyList()))
-        val board = Board(tasks = listOf(failed), questions = emptyList(), decisions = emptyList(), updatedAt = null)
-        val summary = empty.copy(failedWorkers = 1, failedWorkerTaskId = "T1", failedThreads = 1,
-            failedThreadId = "audit", failedCoordinators = 0, failedTaskIds = listOf("T1"))
-        val project = project("bakery", summary).copy(activity = ProjectActivity("failed", 0, null, null))
-        val actions = projectAttentionActions(project, board)
-        assertEquals(listOf(AttentionKind.Worker, AttentionKind.Thread), actions.map { it.kind })
-        assertEquals(2L, attentionCount(project, board))
-    }
 
     @Test fun failedThreadKeepsBackendProjectAndThreadIdentity() {
         val link = needsYouLinks(listOf(BackendAttentionProjects("b", "Remote", listOf(project("p", empty.copy(failedThreads = 1, failedThreadId = "release")))))).single()

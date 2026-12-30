@@ -1,7 +1,7 @@
 <script lang="ts">
 	import AdminCards from '#lib/components/AdminCards.svelte';
 	import { requestAttentionLink, requestRows } from '#lib/request-parts.js';
-	import { useCoordinatorTaskView, tasksInCoordinatorView, questionsInCoordinatorView } from '#lib/coordinator-task-view.js';
+	import { useCoordinatorTaskView, tasksInCoordinatorView, questionsInCoordinatorView, failuresInCoordinatorView } from '#lib/coordinator-task-view.js';
 	import TaskCoordinatorPicker from './TaskCoordinatorPicker.svelte';
 	import { overlayScroll } from '#lib/scrollbars.js';
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
@@ -17,6 +17,7 @@
 	import Banner from '#lib/components/Banner.svelte';
 	import LaterGroup from './LaterGroup.svelte';
 	import LaterMenu from './LaterMenu.svelte';
+	import FailureRows from './FailureRows.svelte';
 	import { taskLaterTarget } from '#lib/attention-later.js';
 	import BoardQuestionCard from '#lib/components/BoardQuestionCard.svelte';
 	import BoardTaskEditor from '#lib/components/BoardTaskEditor.svelte';
@@ -135,8 +136,9 @@
 			{ includeArchived: board?.showArchived === true, doneShown: doneExpanded ? Number.POSITIVE_INFINITY : DONE_SHOWN, onlyNeedsYou, requestAttention: board?.requestAttention, stateEnabled: board?.stateEnabled && tasks.some(task => task.state) }
 		)
 	);
-	const needsYou = $derived(needsYouCount({ tasks: shownTasks, questions }, board?.requestAttention));
-	const loose = $derived(board?.board === undefined ? [] : looseWaiting({ tasks, questions }));
+	const failures = $derived(failuresInCoordinatorView(threads, coordinatorView, shownTasks));
+	const needsYou = $derived(needsYouCount({ tasks: shownTasks, questions }, board?.requestAttention, board?.tasks) + failures.length);
+	const loose = $derived(board?.board === undefined ? [] : looseWaiting(questions, board.tasks));
 	const archivedShown = $derived(board?.showArchived === true ? requestRows(tasks, board.requestAttention).filter((task) => task.archived).length : 0);
 	/** To do in priority order, whatever the filter shows: what a reorder sends. */
 	const todoIds = $derived(
@@ -678,6 +680,10 @@
 					{/each}
 				</div>
 			</section>
+		{/if}
+
+		{#if failures.length > 0}
+			<section class="shrink-0 px-3 pb-2" aria-label="Failures"><ul class="task-group"><FailureRows {board} {failures} /></ul></section>
 		{/if}
 
 		{#if backend && board}<AdminCards {backend} projectId={board.projectId} pending/>{/if}

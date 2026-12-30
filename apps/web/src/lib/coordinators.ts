@@ -34,6 +34,11 @@ export function coordinatorBadges(thread: ThreadSummary, seen: string | null = n
 	return { needsYou, working, unread, paused: thread.held === true, state };
 }
 
+/** Rows belong to one coordinator each, so several coordinators' numbers add up to the rows of their joint list. */
+export function rowsThatNeedYou(coordinators: readonly ThreadSummary[]): number {
+	return coordinators.reduce((sum, thread) => sum + coordinatorBadges(thread).needsYou, 0);
+}
+
 export function coordinatorStatus(thread: ThreadSummary): string {
 	return [thread.failure || thread.current,
 		thread.runningWorkers ? `${thread.runningWorkers} running` : '',

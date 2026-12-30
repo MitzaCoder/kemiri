@@ -96,12 +96,12 @@ fun kanbanColumns(
 }
 
 /**
- * The board header's "Needs you" count: open tasks with a question or warning waiting, plus the questions and warnings
- * that name no task.
+ * The rows under Needs you, without failures: requests that need the user, plus the questions and warnings no request
+ * stands for. The server counts the same rows; `fixtures/needs-you.json` pins both.
  */
-fun needsYouCount(tasks: List<BoardTask>, questions: List<BoardQuestion>): Int {
+fun needsYouCount(tasks: List<BoardTask>, questions: List<BoardQuestion>, allTasks: List<BoardTask> = tasks): Int {
     val waitingTasks = tasks.count { !it.archived && needsTaskOwner(it, waitingOn(questions, it.id).size) }
-    return waitingTasks + looseWaiting(Board(tasks = tasks, questions = questions, decisions = emptyList(), updatedAt = null)).size
+    return waitingTasks + looseWaiting(questions, allTasks).size
 }
 
 private fun sectionOf(column: KanbanColumnId): TaskSectionId = when (column) {

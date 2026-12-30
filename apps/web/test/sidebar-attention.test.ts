@@ -64,7 +64,7 @@ test("old servers use their question count and coordinator state, but invent no 
 	const old = project("old");
 	old.activity!.openQuestions = 2;
 	old.activity!.coordinator = "failed";
-	expect(projectAttentionActions(old).map((action) => action.label)).toEqual(["2 questions", "Coordinator failed"]);
+	expect(projectAttentionActions(old).map((action) => action.label)).toEqual(["2 to answer", "Coordinator failed"]);
 	expect(attentionCount(old)).toBe(3);
 	const fresh = project("empty", {});
 	expect(projectAttentionActions(fresh)).toEqual([]);

@@ -152,12 +152,8 @@ private fun ColumnScope.ProjectsNav(repository: HarnessRepository, current: Dest
     val laterState = rememberSidebarLaterState()
     val attentionProjects = sessions.map { backend ->
         val projects by backend.projects.collectAsStateWithLifecycle()
-        val boards = projects.mapNotNull { project ->
-            val view = backend.existingBoard(project.id)?.view?.collectAsStateWithLifecycle()?.value
-            view?.board?.let { project.id to it }
-        }.toMap()
         val pulls by backend.pullRequests.collectAsStateWithLifecycle()
-        BackendAttentionProjects(backend.config.key, backend.config.name, projects, boards, pulls)
+        BackendAttentionProjects(backend.config.key, backend.config.name, projects, pulls)
     }
     val commands = sessions.flatMap { backend ->
         val requests by backend.client.adminRequests.collectAsStateWithLifecycle()
@@ -349,10 +345,10 @@ private fun ProjectEntry(
     val openJob = if (threads.any { it.id == jobRoute?.threadId && it.kind == "coordinator" }) null else io.github.mitzacoder.kemiri.features.chat.openBackgroundJobLabel(jobRoute, threads)
     val openProject = { navigate(projectEntryRoute(android, backend, chat)) }
     if (rail) {
-        RailProject(backend.config.name, project, unread, selected, now, board, openJob, openProject)
+        RailProject(backend.config.name, project, unread, selected, now, openJob, openProject)
         return
     }
-    val canProjectLater = connection.status == ConnectionStatus.Ready && connection.supports(HarnessFeature.ATTENTION_LATER) && attentionCount(project, board) > 0
+    val canProjectLater = connection.status == ConnectionStatus.Ready && connection.supports(HarnessFeature.ATTENTION_LATER) && attentionCount(project) > 0
     val projectLongPress: (() -> Unit)? = if (canProjectLater) ({ laterState.open(SidebarLaterRequest(backend, project.id)) }) else null
     if (selected) {
         Surface(
@@ -391,11 +387,11 @@ private fun ProjectRowView(
 ) {
     val status = projectStatus(project, now)
     val colors = Jarvis.colors
-    val summary = sidebarStatus(project, status, board)
-    val actions = projectAttentionActions(project, board)
+    val summary = sidebarStatus(project, status)
+    val actions = projectAttentionActions(project)
     val action = actions.firstOrNull()
     val count = actions.sumOf { it.count }
-    val tone = if (count > 0) projectAttentionTone(project, board) else null
+    val tone = if (count > 0) projectAttentionTone(project) else null
     val running = projectRunningWorkers(project)
     val working = project.activity?.coordinator == "working" || running > 0
     val mascotKind = projectMascotKind(project, board)
@@ -682,12 +678,12 @@ private fun RailBackend(name: String, status: ConnectionStatus, attempt: Int) {
 
 /** A project in the rail: its initial, a ring for an unseen reply, action count and status dot. */
 @Composable
-private fun RailProject(backendName: String, project: ProjectSummary, unread: Boolean, selected: Boolean, now: Long, board: Board? = null, openJob: String? = null, onClick: () -> Unit) {
+private fun RailProject(backendName: String, project: ProjectSummary, unread: Boolean, selected: Boolean, now: Long, openJob: String? = null, onClick: () -> Unit) {
     val status = projectStatus(project, now)
     val colors = Jarvis.colors
-    val count = attentionCount(project, board)
+    val count = attentionCount(project)
     val actionBadge = questionBadgeText(count)
-    val summary = sidebarStatus(project, status, board)
+    val summary = sidebarStatus(project, status)
     val description = buildString {
         append("$backendName: ${project.name} — ${summary.label}")
         status.detail?.let { append(" · $it") }

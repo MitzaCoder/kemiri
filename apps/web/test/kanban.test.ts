@@ -108,11 +108,13 @@ describe("columns", () => {
 		const questions = [
 			question("Q1", "T1"),
 			question("Q2", "T1", { kind: "warning" }),
-			question("Q3", "T2"),
+			question("Q3", "T2"), // Its task is closed, so the question stands by itself.
 			question("Q4", null),
 			question("Q5", "T3", { status: "answered" }),
 		];
-		expect(needsYouCount({ tasks, questions })).toBe(2);
+		expect(needsYouCount({ tasks, questions })).toBe(3);
+		// A filter that hides a task does not turn its question into a loose one.
+		expect(needsYouCount({ tasks: [], questions }, false, tasks)).toBe(2);
 	});
 });
 

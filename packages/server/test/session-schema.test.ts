@@ -103,7 +103,7 @@ test("pilot.8 can stop a checking candidate without converting stores; only conf
 	const paths = [store.sessionPath(closed.id), store.sessionPath(archived.id)];
 	for (const path of paths) await legacy(path);
 	// One missing summary triggers attention migration, the other only needs background maintenance.
-	await Bun.write(join(store.projectDir(archived.id), "attention.json"), JSON.stringify({ ...EMPTY_ATTENTION, requestAttentionCounts: true }));
+	await Bun.write(join(store.projectDir(archived.id), "attention.json"), JSON.stringify({ ...EMPTY_ATTENTION, needsYouRowCounts: true }));
 	const toVersion = "v0.1.0-pilot.9";
 	const state = { schemaVersion: 1, enabled: true, disabledReason: null, attempt: "test", phase: "checking",
 		fromVersion: "v0.1.0-pilot.8", toVersion, notesUrl: "", agents: 0, message: "" } as const;
