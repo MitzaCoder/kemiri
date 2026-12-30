@@ -35,7 +35,8 @@ test('thumbnails deduplicate and cache each immutable version on disk', async ()
 		const largePicture = await thumbnails.find(versions[0]!, false, 'large');
 		expect(new Uint8Array(await Bun.file(largePicture!).arrayBuffer())).toEqual(new Uint8Array(webp));
 		expect(await new ArtifactThumbnails(render).find(versions[0]!, true)).toBe(first);
-		expect(calls).toEqual(['<h1>Page 1</h1>', '<h1>Page 2</h1>']);
+		// Both requests look at the disk first, so either page can be drawn first.
+		expect(calls.toSorted()).toEqual(['<h1>Page 1</h1>', '<h1>Page 2</h1>']);
 		const large = join(root, 'large.html');
 		await Bun.write(large, ' '.repeat(32 * 1024 * 1024 + 1));
 		expect(await thumbnails.find(large, true)).toBeUndefined();
