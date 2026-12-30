@@ -27,6 +27,16 @@ export function setTimeFormat(format: TimeFormat): void {
  saveTimeFormat(format);
 }
 const formatters = new Map<string, Intl.DateTimeFormat>();
+let defaultsRead: { at: number; locale: string; timeZone: string } | undefined;
+/** Reading these is slow for a chat full of times, so one answer serves a second. */
+function deviceDefaults() {
+ const at = Date.now();
+ if (!defaultsRead || Math.abs(at - defaultsRead.at) > 1000) {
+  const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  defaultsRead = { at, locale, timeZone };
+ }
+ return defaultsRead;
+}
 /** All displayed clock times pass here. Date fields and timezone remain the caller's choice. */
 export function formatTime(
  at: Date | number | string,
@@ -41,7 +51,7 @@ export function formatTime(
   adjusted.hourCycle = format === '24-hour' ? 'h23' : 'h12';
  }
  // Include the current defaults: a device timezone change must not reuse an old clock.
- const defaults = new Intl.DateTimeFormat().resolvedOptions();
+ const defaults = deviceDefaults();
  adjusted.timeZone ??= defaults.timeZone;
  const resolvedLocale = locale ?? defaults.locale;
  const key = JSON.stringify([resolvedLocale, adjusted]);

@@ -5074,10 +5074,28 @@ keeps its entries, reading place and unsent-message states. Returning shows them
 (`WatchStatus.Resuming`, no banner) and asks with `from` only for newer entries. If the
 server answers with a window that starts after `from`, the chat was away for more than the
 window holds: the kept entries are dropped, because joining both would hide the ones between.
-Worker chats and deleted coordinators are closed, not parked. The web still opens a new
-watch when the project changes. Use `coordinators-demo.ts` for
+Worker chats and deleted coordinators are closed, not parked. Use `coordinators-demo.ts` for
 isolated web and emulator comparisons.
 `project-switch-demo.ts` seeds two projects with long chats for comparing project changes.
+
+**Going back to a project on web (T860).** `KeptProjects` draws the chats in the root layout, above the routes, so
+leaving a project, also for Settings, hides its chats instead of destroying them. Three projects besides the one on
+screen stay, each with its two most recent coordinators. A kept chat of 48 long messages costs about 4.5 MB and no work.
+Rebuilding the view from kept data was the alternative. It still costs a full render and loses open folds.
+Hidden projects are `inert` with `content-visibility: hidden`, which keeps scroll places and skips layout.
+Each project gets a `PausableBackend`: its chats see a view of the `BackendConnection` and `HarnessClient` that can be
+paused. Pausing releases the transcript watches and passes on no pushes. Resuming looks like a reconnect to every
+reader under it, so each one catches up the way it already does. New readers in a chat need nothing special, as long as
+they reload on `ready`. Requests still go out while paused, because a draft typed just before leaving must be saved.
+The computer's own connection is shared and stays live, so the sidebar, badges and notifications do not pause.
+`harness.backendOf(client)` finds the computer for either kind of client. Do not compare clients directly.
+`ConversationWatch.pause/resume` keeps the entries (`resuming`, no banner) and asks with `from` for newer ones. If the
+server's window starts after `from`, the absence was longer than the window: the kept entries are dropped, because
+joining both would hide the ones between. This also holds after any reconnect. Resume waits until the kept chat is
+painted. A project that is deleted or archived, a computer that is removed or a session that ends drops its kept chats.
+A chat asks `backend.supports` through its own derived value, because a reconnect brings a new feature list and would
+otherwise start the transcript over.
+
 `chat-header-demo.ts` seeds a smaller fixture for chat-header proof: three coordinators
 with areas, four waiting questions, one published app, a terminal with
 `DEMO_TERMINALS=1` and a turn that stays working with `DEMO_WORKING=1`.

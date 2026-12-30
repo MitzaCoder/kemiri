@@ -28,7 +28,7 @@
 		textRoot?: HTMLElement; sourceReview?: SourceReview; frame?: HTMLIFrameElement; anchorKind: 'p' | 'm' | 's'; reviewSourceThreadId?: string; onclose?: () => void;
 	} = $props();
 	const pageView = $derived(anchorKind === 'p');
-	const backend = $derived(harness.backends.find(backend => backend.client === client));
+	const backend = $derived(harness.backendOf(client));
 	const key = untrack(() => artifactReviewKey(backend?.id ?? page.params.backend ?? '', artifact.projectId, artifact.id, artifact.version ?? 1));
 	const restored = untrack(() => loadArtifactReview(localStorage, key));
 	let comments = $state(restored.comments);

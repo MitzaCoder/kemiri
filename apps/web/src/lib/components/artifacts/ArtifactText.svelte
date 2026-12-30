@@ -56,7 +56,7 @@
 
 	let content = $state<string | undefined>(undefined);
 	let artifactTheme = $state<ArtifactPageTheme>({ mode: 'light', tokens: {} });
-	const project = $derived(harness.backends.find((backend) => backend.client === client)?.projects.find((project) => project.id === artifact.projectId));
+	const project = $derived(harness.backendOf(client)?.projects.find((project) => project.id === artifact.projectId));
 	// A restored preview must not briefly allow connections before its project's privacy setting arrives.
 	const blockRequests = $derived(project === undefined || project.blockArtifactRequests === true);
 	const pageDocument = $derived(content === undefined ? '' : artifactPageDocument(content, artifactTheme, blockRequests, fullSpace, roomy));
@@ -68,7 +68,7 @@
 			if (fullSpace && event.data === 'kemiri:close-artifact' && !review?.cancelTransient()) onclose?.();
 			if (event.data?.kind !== 'kemiri:open-code' || !userActivationActive(navigator)) return;
 			const reference = typeof event.data.href === 'string' && event.data.href.length <= 15000 ? parseCodeHref(event.data.href) : undefined;
-			const backend = harness.backends.find(backend => backend.client === client);
+			const backend = harness.backendOf(client);
 			if (!reference || !backend?.features?.includes('project-files') || !project) {
 				tabProblem = 'This code link is invalid or project files are unavailable.';
 				return;
@@ -113,7 +113,7 @@
 	let readingBody = $state<HTMLElement>();
 	let review = $state<ArtifactReview>();
 	let sourceReview = $state.raw<SourceReview>();
-	const backendId = $derived(harness.backends.find(backend => backend.client === client)?.id);
+	const backendId = $derived(harness.backendOf(client)?.id);
 	const fitsViewer = $derived(content !== undefined && fitsCodeView(content));
 	const codeReview = $derived(!!(roomy && backendId && fitsViewer && !rendered && !page));
 	let menuOpen = $state(false);

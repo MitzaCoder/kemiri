@@ -61,7 +61,7 @@
 			}
 			html = template.innerHTML;
 		}
-		return files?.available() ? renderCodeLinks(html, reference => files.referenceHref(reference, codeAnchors)) : html;
+		return files?.supported() ? renderCodeLinks(html, reference => files.referenceHref(reference, codeAnchors)) : html;
 	}
 	function openReference(event: MouseEvent) {
 		if (!files?.available() || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

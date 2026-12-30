@@ -69,11 +69,11 @@
 	let comparing = $state(false);
 	let selectedVersion = $state<number | undefined>(undefined);
 	const versions = $derived(latestArtifact === undefined ? [] : artifactVersions(latestArtifact));
-	const canCompare = $derived(harness.backends.find(backend => backend.client === client)?.features?.includes('artifact-versions') === true && versions.filter(version => version.kind === 'text').length > 1);
+	const canCompare = $derived(harness.backendOf(client)?.features?.includes('artifact-versions') === true && versions.filter(version => version.kind === 'text').length > 1);
 	const artifact = $derived(latestArtifact === undefined ? undefined : selectedArtifactVersion(latestArtifact, selectedVersion));
 	let tour = $state.raw<CodeTour>();
 	let tourError = $state('');
-	const tourBackend = $derived(harness.backends.find(backend => backend.client === client));
+	const tourBackend = $derived(harness.backendOf(client));
 	$effect(() => {
 		const row = artifact;
 		tour = undefined; tourError = '';

@@ -15,7 +15,8 @@ import type {
 import { backoffDelay, canRetry, type BackoffOptions } from "./backoff.ts";
 import { ClientError, errorMessage } from "./errors.ts";
 
-export type WatchStatus = "connecting" | "live" | "reconnecting" | "ended" | "stopped";
+/** `resuming`: paused, or continued and waiting for what came meanwhile. The kept transcript is still shown. */
+export type WatchStatus = "connecting" | "live" | "resuming" | "reconnecting" | "ended" | "stopped";
 
 /** Default cap on entries kept in memory during live growth; older entries can be paged back in on demand. */
 export const DEFAULT_MAX_WATCH_ENTRIES = 500;
@@ -78,6 +79,7 @@ export class ConversationWatch {
 	#status: WatchStatus = "connecting";
 	#error: string | undefined;
 	#stopped = false;
+	#paused = false;
 	#attaching = false;
 	#retryAttempt = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +88,8 @@ export class ConversationWatch {
 	#loadingEarlier = false;
 	#earlierError: string | undefined;
 	#earlierCursor: Record<string, unknown> | undefined;
+	/** Counts how often the entries were started afresh; an older page asked before that no longer joins them. */
+	#restarts = 0;
 
 	constructor(host: WatchHost, options: ConversationWatchOptions = {}) {
 		this.#host = host;
@@ -149,11 +153,13 @@ export class ConversationWatch {
 		this.#emit();
 		try {
 			const earliest = this.#entries[0]?.id;
+			const restarts = this.#restarts;
 			const response = await this.#host.pageEarlier(this.projectId, {
 				limit,
 				...(this.#earlierCursor === undefined ? {} : { cursor: this.#earlierCursor }),
 				...(this.#earlierCursor === undefined && earliest !== undefined ? { before: earliest } : {}),
 			});
+			if (restarts !== this.#restarts) return false;
 			this.#merge(response.entries, false);
 			this.#earlierCursor = response.next;
 			this.#hasMore = response.next !== undefined && response.entries.length > 0;
@@ -166,6 +172,32 @@ export class ConversationWatch {
 			this.#loadingEarlier = false;
 			this.#emit();
 		}
+	}
+
+	/** Release the server-side watch but keep the transcript, so a hidden chat uses no data until `resume`. */
+	pause(): void {
+		if (this.#stopped || this.#paused) return;
+		this.#paused = true;
+		this.#clearRetry();
+		const watchId = this.#serverWatchId;
+		this.#serverWatchId = undefined;
+		if (watchId !== undefined) this.#host.unwatch(watchId);
+		if (this.#view !== undefined && this.#status !== "ended") this.#status = "resuming";
+		this.#emit();
+	}
+
+	/** Continue after `pause`: the kept transcript stays and only what came after its last entry is asked for. */
+	resume(): void {
+		if (this.#stopped || !this.#paused) return;
+		this.#paused = false;
+		if (this.#status === "ended") return;
+		this.#retryAttempt = 0;
+		if (this.#host.state().status === "ready") {
+			void this.#attach();
+			return;
+		}
+		if (this.#view !== undefined) this.#status = "reconnecting";
+		this.#emit();
 	}
 
 	/** Stop watching and release the server-side watch. */
@@ -223,7 +255,7 @@ export class ConversationWatch {
 	}
 
 	#onClientState(state: WatchClientState): void {
-		if (this.#stopped) return;
+		if (this.#stopped || this.#paused) return;
 		if (state.status === "ready") {
 			if (this.#status !== "ended" && this.#serverWatchId === undefined) void this.#attach();
 			return;
@@ -240,21 +272,30 @@ export class ConversationWatch {
 	}
 
 	async #attach(): Promise<void> {
-		if (this.#stopped || this.#attaching || this.#serverWatchId !== undefined) return;
+		if (this.#stopped || this.#paused || this.#attaching || this.#serverWatchId !== undefined) return;
 		if (this.#host.state().status === "closed") return;
 		this.#attaching = true;
 		let reattachWhenDone = false;
-		this.#status = this.#retryAttempt === 0 ? "connecting" : "reconnecting";
+		if (this.#status !== "resuming") this.#status = this.#retryAttempt === 0 ? "connecting" : "reconnecting";
 		this.#emit();
 		const from = this.#resumeFrom();
 		try {
 			const response = await this.#host.startWatch(this.projectId, from, this.#options);
-			if (this.#stopped) {
+			if (this.#stopped || this.#paused) {
 				this.#host.unwatch(response.watchId);
 				return;
 			}
 			this.#serverWatchId = response.watchId;
 			this.#view = response.view;
+			// After a long absence the server answers with its newest entries instead of everything since `from`. Joining
+			// those to the kept ones would hide the entries between them, so start again from the new window.
+			const first = response.view.entries[0]?.id;
+			if (from !== undefined && first !== undefined && first > from) {
+				this.#entries = [];
+				this.#initializedEarlier = false;
+				this.#earlierError = undefined;
+				this.#restarts += 1;
+			}
 			if (!this.#initializedEarlier) {
 				this.#initializedEarlier = true;
 				this.#hasMore = response.view.before !== undefined && response.view.before !== null;
@@ -267,7 +308,7 @@ export class ConversationWatch {
 			this.#clearRetry();
 			this.#emit();
 		} catch (error) {
-			if (this.#stopped) return;
+			if (this.#stopped || this.#paused) return;
 			this.#serverWatchId = undefined;
 			this.#error = errorMessage(error);
 			if (isPermanent(error)) {
@@ -296,6 +337,7 @@ export class ConversationWatch {
 			if (
 				reattachWhenDone &&
 				!this.#stopped &&
+				!this.#paused &&
 				this.#serverWatchId === undefined &&
 				this.#status !== "ended" &&
 				this.#host.state().status === "ready"

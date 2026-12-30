@@ -20,7 +20,7 @@
 	const args = $derived((part.arguments ?? {}) as Record<string, unknown>);
 	const path = $derived(typeof args.path === 'string' ? args.path : undefined);
 	const files = useFilesNavigation();
-	const checkoutPath = $derived(path && files?.available() ? pathInCheckout(path, files.checkout() ?? cwd) : undefined);
+	const checkoutPath = $derived(path && files?.supported() ? pathInCheckout(path, files.checkout() ?? cwd) : undefined);
 	const output = $derived(splitNotice(resultText(part.output)));
 	const diff = $derived(
 		typeof part.details === 'object' && part.details !== null

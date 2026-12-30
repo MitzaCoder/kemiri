@@ -23,7 +23,7 @@
 	import ProjectArtifactsPanel from '#lib/components/artifacts/ProjectArtifactsPanel.svelte';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
-	import { onMount, untrack, type Component } from 'svelte';
+	import { untrack, type Component } from 'svelte';
 	import { countWorkersOutsideModels, PROJECT_WORKER_MODELS } from '#lib/workers.js';
 	import { page } from '$app/state';
 	import { projectsNav } from '#lib/projects-nav.svelte.js';
@@ -180,7 +180,7 @@
 	const threadId = $derived(isMainThread(threadParam) ? undefined : threadParam);
 	const isThread = $derived(threadId !== undefined);
 	const taskFilter = provideTaskFilter();
-	$effect(() => tasksView.useProject(`${backend.id}:${projectId}`));
+	$effect(() => { if (shown) tasksView.useProject(`${backend.id}:${projectId}`); });
 
 	/** The parts of the transcript column the chat drives: following new output. */
 	type TranscriptHandle = {
@@ -202,7 +202,7 @@
 		return true;
 	}
 	const filesNavigation = provideFilesNavigation(() => shown && backend.features?.includes('project-files') === true,
-		() => threadId ? { kind: 'thread', threadId } : PROJECT_ROOT, () => threadId ? undefined : project?.path);
+		() => threadId ? { kind: 'thread', threadId } : PROJECT_ROOT, () => threadId ? undefined : project?.path, () => backend.features?.includes('project-files') === true);
 
 	provideAttachmentRead(() => ({ backendId: backend.id, read: (url) => backend.attachmentRequest(url) }));
 	provideFileDownload(async file => {
@@ -627,6 +627,8 @@
 	/** A turn is being written, so its own orb and shimmer already say so. */
 	const waitingForUser = $derived(agentWaitingForUser(board?.board?.questions ?? [], threadId));
 	const working = $derived(busy && !items.some((item) => item.kind === 'turn' && item.live === true));
+	/** Nothing to say about the connection: live, or back after a pause and catching up. */
+	const transcriptCurrent = $derived(session?.status === 'live' || session?.status === 'resuming');
 	const empty = $derived(session !== undefined && session.status === 'live' && items.length === 0);
 	const canChat = $derived(project !== undefined && (isThread || project.coordinator.model !== null));
 	const modelUnavailable = $derived(backend.modelsLoaded && chatModel !== null && !backend.models.some(model => model.provider === chatModel.provider && model.modelId === chatModel.modelId));
@@ -881,14 +883,21 @@
 		action.onclick?.();
 	}
 
-	onMount(() => {
+	$effect(() => {
+		if (!shown) return;
+		now = Date.now();
 		const timer = setInterval(() => (now = Date.now()), 15_000);
 		return () => clearInterval(timer);
 	});
 
+	// Each its own value: a reconnect brings a new feature list, and the same answer must not start the chat over.
+	const supportsConversation = $derived(backend.supports('conversation'));
+	const supportsContext = $derived(backend.supports('context'));
+	const supportsPages = $derived(backend.supports('chat-pages'));
+
 	$effect(() => {
 		const id = projectId;
-		if (id.length === 0 || !backend.supports('conversation')) {
+		if (id.length === 0 || !supportsConversation) {
 			session = undefined;
 			return;
 		}
@@ -914,7 +923,7 @@
 
 	let pageFeed = $state.raw<ChatPageFeed>();
 	$effect(() => {
-		if (!backend.supports('chat-pages')) { pageFeed = undefined; return; }
+		if (!supportsPages) { pageFeed = undefined; return; }
 		const feed = new ChatPageFeed(backend.client, projectId, threadId ?? 'main');
 		pageFeed = feed;
 		return () => feed.stop();
@@ -943,7 +952,7 @@
 
 	$effect(() => {
 		const id = projectId;
-		if (id.length === 0 || !backend.supports('workers')) {
+		if (id.length === 0 || !supportsWorkers) {
 			workers = undefined;
 			return;
 		}
@@ -957,7 +966,7 @@
 
 	$effect(() => {
 		const id = projectId;
-		if (id.length === 0 || !backend.supports('context')) {
+		if (id.length === 0 || !supportsContext) {
 			projectContext = undefined;
 			return;
 		}
@@ -1615,7 +1624,7 @@
 							<span class="shrink-0">·</span>
 							<ReleaseLine release={backend.status.release} deploy={backend.status.deploy} compact class="shrink-0" />
 						{/if}
-						{#if session && session.status !== 'live'}
+						{#if session && !transcriptCurrent}
 							<span class="shrink-0">·</span>
 							<span class="text-(--chat-warning)">{session.status}</span>
 						{/if}
@@ -1653,7 +1662,7 @@
 					{working}
 					running={busy}
 					{waitingForUser}
-					connected={session?.status === 'live'}
+					connected={transcriptCurrent}
 				runFailed={live?.runFailure !== undefined}
 					{extractionFor}
 					onopentopic={openMemoryTopic}
@@ -1708,7 +1717,7 @@
 							<Banner tone="warning">Model no longer available: {chatModel?.modelId}. {showsThreadModelSettings || !isThread ? 'Choose another model in the composer before sending.' : 'Choose another model in the conversation settings.'}</Banner>
 						{/if}
 
-						{#if session && session.status !== 'live'}
+						{#if session && !transcriptCurrent}
 							<!-- Why the project failed to open is already said above. -->
 							{@const detail = session.error && session.error !== project?.failure ? ` ${session.error}` : ''}
 							<Banner tone="warning">

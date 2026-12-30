@@ -10,12 +10,15 @@ import { fileTabHref, withoutCodeRoute } from './code-tab-route.js';
 import { fileFromUrl, type FileLocation } from './file-location.js';
 
 const context = Symbol('file navigation');
-export function provideFilesNavigation(available: () => boolean, root: () => CodeRoot, checkout: () => string | undefined) {
+/** `supported` says whether text may show file links. A hidden chat keeps its links as they were, for when it is shown again. */
+export function provideFilesNavigation(available: () => boolean, root: () => CodeRoot, checkout: () => string | undefined, supported = available) {
 	const tabs=useCodeTabNavigation();
+	let shownAt = page.url.href;
+	const address = $derived.by(() => available() ? shownAt = page.url.href : shownAt);
 	const navigation = {
-		available, root, checkout,
+		available, supported, root, checkout,
 		href(path: string, line?: number) { return fileTabHref(new URL(page.url.href), { root: root(), path, line }); },
-		referenceHref(reference: CodeReference, anchors: readonly CodeContextAnchor[] = []) { return citationHref(new URL(page.url.href), reference, anchors, root()); },
+		referenceHref(reference: CodeReference, anchors: readonly CodeContextAnchor[] = []) { return citationHref(new URL(address), reference, anchors, root()); },
 		openReference(reference: CodeReference, anchors: readonly CodeContextAnchor[] = []) {
    if(tabs&&codeResumeRoute(new URL(page.url.href)))return tabs.openHref(navigation.referenceHref(reference,anchors));
    if (citationAnchor(reference, anchors)) return goto(navigation.referenceHref(reference, anchors), { replace: true, reset: false, persistState: true, state: page.state });

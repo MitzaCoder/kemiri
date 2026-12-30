@@ -2,7 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { codeViewOpen, codeTaskId, codeChatRecipient, pullChatCoordinator } from '#lib/code/code-chat.js';
-	import type { BackendConnection, ProjectMemory, ProjectSchedules } from '#lib/harness.svelte.js';
+	import type { ProjectMemory, ProjectSchedules } from '#lib/harness.svelte.js';
 	import type { ProjectThreads } from '#lib/threads.svelte.js';
 	import type { ProjectBoard } from '#lib/board.svelte.js';
 	import { ProjectRefStatus } from '#lib/ref-links.svelte.js';
@@ -14,19 +14,36 @@
 	import { projectHref } from '#lib/backends.js';
 	import { Button } from './ui/button/index.js';
 	import ProjectChat from './ProjectChat.svelte';
+	import type { PausableBackend } from '#lib/pausable-backend.svelte.js';
 	import { answersSupported } from '#lib/answers.js';
 	import { ProjectAnswers } from '#lib/answers.svelte.js';
 
-	let { backend, projectId, threadId }: { backend: BackendConnection; projectId: string; threadId?: string } = $props();
+	/** `active`: this project is on the screen. Otherwise its chats are kept, paused, and the address is not about them. */
+	let { pausable, projectId, threadId, active }: { pausable: PausableBackend; projectId: string; threadId?: string; active: boolean } = $props();
+	const backend = $derived(pausable.backend);
+	// The kept chat is painted before it asks for anything and works through the answers.
+	$effect(() => {
+		if (!active) { pausable.pause(); return; }
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const frame = requestAnimationFrame(() => { timer = setTimeout(() => pausable.resume()); });
+		return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+	});
 
-	const limit = 4;
+	/** Long chats are heavy, so a project that is not on screen keeps only its two most recent. */
+	const limit = $derived(active ? 4 : 2);
 	let recents = $state.raw<readonly string[]>([]);
 	const projectReads = $state<{ board?: ProjectBoard; threads?: ProjectThreads; memory?: ProjectMemory; schedules?: ProjectSchedules; refStatus?: ProjectRefStatus; peerLog?: ProjectThreadMessages; overview?: ProjectOverview }>({});
 	const pullReview = $derived(backend.supports('pull-diffs') && (page.url.searchParams.has('pullReview') || page.url.searchParams.has('pull')));
- const shownId = $derived(pullReview ? pullChatCoordinator(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main', projectReads.threads?.threads ?? []) : codeViewOpen(page.url, backend.features) ? codeChatRecipient(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main') : threadId || 'main');
+	let lastShown = 'main';
+	const shownId = $derived.by(() => {
+		if (active) lastShown = pullReview ? pullChatCoordinator(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main', projectReads.threads?.threads ?? []) : codeViewOpen(page.url, backend.features) ? codeChatRecipient(codeTaskId(page.url), projectReads.board?.tasks ?? [], threadId || 'main') : threadId || 'main';
+		return lastShown;
+	});
 	let answers = $state<ProjectAnswers>();
+	// Its own value: a reconnect brings a new feature list, and the same answer must not start the catalogue over.
+	const supportsAnswers = $derived(answersSupported(backend.features));
 	$effect(() => {
-		if (!answersSupported(backend.features)) { answers = undefined; return; }
+		if (!supportsAnswers) { answers = undefined; return; }
 		const client = backend.client;
 		const id = projectId;
 		const catalogue = untrack(() => new ProjectAnswers(client, id));
@@ -69,8 +86,9 @@
 	projectRead('peerLog', 'coordinator-messages', () => new ProjectThreadMessages(backend.client, projectId));
 	$effect(() => projectReads.refStatus?.want((projectReads.board?.tasks ?? []).flatMap(task => taskRefs(task))));
 
-	onMount(() => {
-		void backend.ensureLoaded();
+	onMount(() => { void backend.ensureLoaded(); });
+	$effect(() => {
+		if (!active) return;
 		const statusTimer = setInterval(() => {
 			if (backend.ready && backend.supports('server-status')) void backend.refreshServerStatus();
 		}, SERVER_STATUS_REFRESH_MS);
@@ -88,8 +106,8 @@
 		</div>
 	{/if}
 	{#each rendered as id (id)}
-		{@const shown = id === shownId}
-		<div class="absolute inset-0" class:invisible={!shown} inert={!shown} aria-hidden={!shown || undefined}>
+		{@const shown = active && id === shownId}
+		<div class="absolute inset-0" class:invisible={id !== shownId} inert={!shown} aria-hidden={!shown || undefined}>
 			<ProjectChat {backend} {projectId} threadId={id} {shown} {projectReads} {prefetchCoordinator} {answers} />
 		</div>
 	{/each}

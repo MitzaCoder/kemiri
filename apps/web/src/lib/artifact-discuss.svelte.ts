@@ -35,7 +35,7 @@ export function takeArtifactDrag(event: DragEvent) {
 }
 
 export async function discussArtifact(client: HarnessClient, artifact: Artifact, close?: () => void, threadId?: string) {
-	const backend = harness.backends.find(backend => backend.client === client);
+	const backend = harness.backendOf(client);
 	if (!backend) throw new Error('The artifact’s backend is unavailable.');
 	const path = threadId && threadId !== 'main' ? threadHref(backend.id, artifact.projectId, threadId) : projectHref(backend.id, artifact.projectId);
 	const projectName = page.url.pathname !== path ? backend.projects.find(project => project.id === artifact.projectId)?.name ?? 'the artifact’s project' : undefined;

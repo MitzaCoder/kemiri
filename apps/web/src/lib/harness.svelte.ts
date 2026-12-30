@@ -1,3 +1,4 @@
+import { sharedClient } from './pausable-backend.svelte.js';
 import { CoordinatorDeletions } from './coordinator-deletions.svelte.js';
 import { adminRequest } from './admin-commands.js';
 import type { AdminRequest } from '@kemiri/protocol';
@@ -811,6 +812,12 @@ export class HarnessApp {
 
 	backend(id: string): BackendConnection | undefined {
 		return this.backends.find((backend) => backend.id === id);
+	}
+
+	/** The computer a client talks to, also for the client of a project's pausable chats. */
+	backendOf(client: HarnessClient): BackendConnection | undefined {
+		const own = sharedClient(client);
+		return this.backends.find((backend) => backend.client === own);
 	}
 
 	addBackend(name: string, url: string): BackendConnection {

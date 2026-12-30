@@ -22,6 +22,7 @@
 	import { suggestedBackends } from '#lib/suggested-backends.svelte.js';
 	import ProjectsSidebar from '#lib/components/ProjectsSidebar.svelte';
 	import CoordinatorCreation from '#lib/components/CoordinatorCreation.svelte';
+	import KeptProjects from '#lib/components/KeptProjects.svelte';
 	import UsageModal from '#lib/components/usage/UsageModal.svelte';
 	import { theme } from '#lib/themes/theme.svelte.js';
 	import type { LayoutProps } from './$types';
@@ -161,7 +162,8 @@
 <CoordinatorCreation>
 	<div class="flex h-dvh w-full overflow-hidden">
 		<ProjectsSidebar />
-		<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+		<div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+			<KeptProjects />
 			{@render children()}
 		</div>
 	</div>
