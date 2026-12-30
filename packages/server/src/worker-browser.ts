@@ -303,11 +303,15 @@ export class WorkerBrowserService {
 				.catch(error => this.options.log(`agent-browser resume: ${error}`));
 		}
 	}
-	async overrides(projectId: string, conversationId: number, command: string): Promise<string[]> {
+	/** What the command changes about the worker's browser, and the launcher it should use. */
+	async overrides(projectId: string, conversationId: number, command: string): Promise<{ settings: string[]; launcher: string } | undefined> {
 		if (!/agent-browser|AGENT_BROWSER_|BROWSER_PROOF_DIR|--(?:allowed-domains|session|profile|executable-path|auto-connect|cdp)/.test(command)
-			&& !(this.#verified && command.includes(this.#verified.binary))) return [];
+			&& !(this.#verified && command.includes(this.#verified.binary))) return undefined;
 		const browser = await this.#read(this.#key(projectId, conversationId));
-		return browser ? browserOverrides(command, browser, this.#verified && { ...this.#verified, chromium: workerBrowserExecutable(this.#verified.chromium, browser) }) : [];
+		if (!browser) return undefined;
+		const available = this.#verified && { ...this.#verified, chromium: workerBrowserExecutable(this.#verified.chromium, browser) };
+		const settings = browserOverrides(command, browser, available);
+		return settings.length ? { settings, launcher: browser.launcher } : undefined;
 	}
 	/** A scoped artifact root, not the rest of the browser's private directory. */
 	async proofDirectory(projectId: string, conversationId: number): Promise<string | undefined> {

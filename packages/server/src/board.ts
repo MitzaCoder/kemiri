@@ -2070,6 +2070,23 @@ export function settleQuestion(
 	return plain(question);
 }
 
+/** Kemiri used to warn about a worker's browser settings, mostly by mistake. It is a line in the activity now, so close
+ * the open warnings as seen. No task fact: nothing here is news for a report, an agent or the owner. */
+export function settleBrowserSettingWarnings(state: BoardState, now: string): void {
+ for (const question of state.questions) {
+  if (question.kind !== "warning" || question.status !== "open") continue;
+  if (!/^Worker \S+ used its own browser settings \([^)]*\)\. Kemiri let the command run\.$/.test(question.text)) continue;
+  delete question.waitingOn;
+  delete question.later;
+  delete question.noReplyYet;
+  if (state.clarificationReminders) delete state.clarificationReminders[question.id];
+  question.status = "answered";
+  question.answer = "Seen. Kemiri closed this warning itself: it is only a note in the activity now.";
+  question.answeredAt = now;
+  advanceQuestionRevision(state, question, now);
+ }
+}
+
 /** Shared revision and approval guards for owner/agent clarification writes. */
 function requireClarifiableQuestion(state: BoardState, id: string, revision: number): BoardQuestion {
  const question = state.questions.find(q => q.id === id);
@@ -3370,6 +3387,7 @@ export class BoardService {
    state.taskPartStatesEnabled = this.#options.taskPartStates !== false;
    state.taskLiveEnabled = this.#options.taskLive !== false;
    this.#setWatcherSettings(state);
+   settleBrowserSettingWarnings(state, this.#iso());
    if (!state.taskStateMigrated || state.partsReviewMigrated !== true) {
     const statusLabels = new Map<string, string>();
     await this.#change(tx, HARNESS_WRITER, undefined, (doc, now) => {

@@ -1,6 +1,15 @@
 import type { WorkerBrowser, WorkerBrowserAvailability } from "./worker-browser.ts";
 
-/** Recognize explicit shell settings and invocations, not arbitrary mentions in arguments.
+/** One plain sentence for the task's activity and the coordinator. It names no paths, sites or command text. */
+export function browserOverrideNote(workerId: string, settings: readonly string[]): string {
+	const changed = settings.filter(setting => setting !== "launcher");
+	const list = changed.length > 1 ? `${changed.slice(0, -1).join(", ")} and ${changed.at(-1)}` : changed[0];
+	if (changed.length === settings.length) return `Worker ${workerId} changed these settings of the browser Kemiri gave it: ${list}.`;
+	return `Worker ${workerId} used another copy of the browser tool instead of the one Kemiri gave it${list ? `, with its own ${list}` : ""}.`;
+}
+
+/** Recognize explicit shell settings and invocations, not arbitrary mentions in arguments. "launcher" means what
+ * clearly is another copy of the browser tool; a path that could be the worker's own launcher is not reported.
  * This is advice, not a shell interpreter: no expansion, script reads or process scans. */
 export function browserOverrides(command: string, browser: WorkerBrowser, available?: WorkerBrowserAvailability): string[] {
 	const binary = typeof available === "object" ? available.binary : undefined;
@@ -20,15 +29,22 @@ export function browserOverrides(command: string, browser: WorkerBrowser, availa
 	const changed = new Set<string>();
 	function check(key: string, value: string) {
 		const setting = settings.get(key);
-		if (setting && value !== setting[1] && value !== `$${key}` && value !== `\${${key}}`) changed.add(setting[0]);
+		if (setting && value !== setting[1] && !/[$`]/.test(value)) changed.add(setting[0]);
 	}
 	const aliases = new Map<string, string>();
 	function inspect(words: string[]) {
+		// Reading help or the version opens no browser.
+		if (words.some(word => /^(--help|-h|--version)$/.test(word))) return;
 		let index = 0;
 		for (; index < words.length; index++) {
 			const word = words[index]!;
 			if (["env", "export", "exec", "command"].includes(word)) continue;
 			if (word === "timeout") { index++; continue; }
+			if (word === "npx" || word === "bunx") {
+				while (words[index + 1]?.startsWith("-")) index++;
+				if (/^agent-browser(@|$)/.test(words[index + 1] ?? "")) changed.add("launcher");
+				continue;
+			}
 			const assignment = /^(\w+)=(.*)$/s.exec(word);
 			if (!assignment) break;
 			check(assignment[1]!, assignment[2]!);
@@ -37,10 +53,11 @@ export function browserOverrides(command: string, browser: WorkerBrowser, availa
 		const name = words[index];
 		if (!name) return;
 		const executable = aliases.get(name) ?? name;
-		if (executable !== "ab" && executable !== browser.launcher) {
-			if (executable !== binary && !/(^|\/)agent-browser$/.test(executable)) return;
-			changed.add("launcher");
-		}
+		// A name alone is a function definition or shows help. With its own PATH, the bare name can be the launcher.
+		const bare = executable === "agent-browser" && index + 1 < words.length && !aliases.has("$PATH");
+		const installed = /\/tools\/agent-browser\/[^/]+\/agent-browser$|(^|\/)node_modules\/(.+\/)?agent-browser$/;
+		if (executable !== browser.launcher && (bare || executable === binary || installed.test(executable))) changed.add("launcher");
+		else if (executable !== "ab" && !/(^|\/)agent-browser$/.test(executable)) return;
 		for (index++; index < words.length; index++) {
 			const word = words[index]!;
 			if (word === "--") break;

@@ -791,13 +791,19 @@ roles, never a site list. A role refusal names the Shared browser settings scree
 
 For workers with a managed launcher, the browser extension wraps `bash` (including nested calls).
 It looks for explicit changes to browser-specific environment values, session/profile and connection
-flags on browser invocations, or direct use of the CLI instead of the launcher. Ordinary HOME/TMPDIR
-changes, commands in other projects and tests merely mentioning flags do not count. This is a heuristic,
-not shell execution or a security boundary: scripts, aliases and expansion can hide commands. Nothing is
-blocked. A reminder follows shell output. Only setting names accumulate on the coordinator's durable worker
-record. Report admission consumes them once, appends a harness note for the coordinator and files a normal
-nonblocking board warning for that thread and task (project-wide without a task). The usual question
-notification runs after commit. No site names, paths, command text or values go into the warning.
+flags on browser invocations, or a run of what clearly is another copy of the CLI (T872): the installed binary,
+a path with `/tools/agent-browser/<version>/` or `node_modules/` before `agent-browser`, `npx`/`bunx agent-browser`,
+or a bare `agent-browser`. Any other path that ends in `agent-browser` can be the worker's own launcher in another
+spelling, so it stays silent: a missed detour costs little, a false alarm does not. Values with `$` are not read and
+stay silent too. Reading `--help` or `--version` does not count, nor do ordinary HOME/TMPDIR changes, commands in
+other projects or tests merely mentioning flags. This is advice from the text alone, not shell execution or a
+security boundary: scripts, aliases and expansion can hide commands. Nothing is blocked.
+A reminder with the actual launcher path follows shell output. Only setting names accumulate on the coordinator's
+durable worker record. Report admission consumes them once into one plain sentence: a `milestone` line in the task's
+activity (none without a task) and an information line in the coordinator's copy of the report. It is no board
+question or warning, so it is not in Needs you, sends no notification and does not hold back closing a task. It holds
+no site names, paths, command text or values. Open warnings with the exact earlier wording are closed as seen when
+the board opens (`settleBrowserSettingWarnings`), without a task fact, message or notification.
 
 `agent-browser-pin.ts` carries native agent-browser **0.45.1**, upstream `vercel-labs/agent-browser`, with each npm
 package name, tarball URL and sha512 SRI for Linux x64/arm64 glibc/musl and macOS x64/arm64. Refresh with

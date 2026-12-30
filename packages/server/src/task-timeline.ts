@@ -56,7 +56,7 @@ export function foldLegacyEvents(taskId: string, events: readonly BoardTimelineE
   // Legacy curated events only: no transport, tool, report rewrite or phase rows.
   if (!["link", "milestone", "status", "decision"].includes(event.kind) || excludedLabel(event.label)) continue;
   const delivery = event.ref?.startsWith("deploy:") || /changes? (landed|removed|reverted)/i.test(event.label);
-  const entry = fact(taskId, delivery && event.ref ? event.ref : `event:${event.kind}:${event.ref ?? ""}:${event.at}:${event.label}`, event, delivery ? "delivery" : "work", /failed|rolled.back/i.test(event.label) ? "failed" : "recorded");
+  const entry = fact(taskId, delivery && event.ref ? event.ref : `event:${event.kind}:${event.ref ?? ""}:${event.at}:${event.label}`, event, delivery ? "delivery" : "work", !/^Worker /.test(event.label) && /failed|rolled.back/i.test(event.label) ? "failed" : "recorded");
   if (delivery) entry.source = event.ref?.startsWith("deploy:") ? "deploy" : "change";
   entries.push(entry);
  }
