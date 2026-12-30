@@ -28,6 +28,16 @@ export function closeExactBrowserCards(cards: readonly VisibleCard[], clear: Bro
 		target.tag === card.tag && target.at === card.at && target.key === card.key));
 }
 
+/** Cards of deleted projects, for a device that was away when the server cleared them. */
+export async function closeProjectBrowserCards(backendKey: string, gone: (projectId: string) => boolean): Promise<void> {
+	if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+	try {
+		const registrations = await navigator.serviceWorker.getRegistrations();
+		await Promise.all(registrations.map(async registration => closeMatching(await registration.getNotifications(), backendKey,
+			card => typeof card.projectId === 'string' && gone(card.projectId))));
+	} catch { /* As below. */ }
+}
+
 /** Live and replayed resolutions also work on browsers that require every background push to be user-visible. */
 export async function closeBrowserCardsFromPage(backendKey: string, tags: readonly string[], at: string): Promise<void> {
 	if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || tags.length === 0) return;

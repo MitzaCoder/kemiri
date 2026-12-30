@@ -612,6 +612,15 @@ export class NotificationCenter {
 		return this.setProjectMute(backends, backendId, projectId, muted ? {} : null);
 	}
 
+	/** The server dropped a deleted project's mutes itself, so nothing is sent. */
+	forgetProjects(backendId: string, gone: (projectId: string) => boolean): void {
+		const muted = new Set([...(this.settings.mutedProjects[backendId] ?? []), ...(this.settings.projectMutes?.[backendId] ?? []).map(mute => mute.projectId)].filter(gone));
+		if (!muted.size) return;
+		for (const projectId of muted) this.settings = withProjectMute(this.settings, backendId, projectId, null);
+		saveDeviceSettings(this.settings);
+		this.#scheduleMuteExpiry();
+	}
+
 	setProjectMute(backends: readonly BackendConnection[], backendId: string, projectId: string, mute: NotificationMute | null): Promise<void> {
 		return this.#saveMute(backends, backendId, withProjectMute(this.settings, backendId, projectId, mute), mute?.until !== undefined);
 	}

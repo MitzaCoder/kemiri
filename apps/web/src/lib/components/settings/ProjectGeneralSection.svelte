@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ArchiveSection from '#lib/components/ArchiveSection.svelte';
+	import ProjectDeleteButton from '#lib/components/ProjectDeleteButton.svelte';
 	import ConnectionBadge from '#lib/components/ConnectionBadge.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
@@ -11,7 +12,7 @@
 	import { SaveState } from '#lib/save-state.svelte.js';
 	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
 
-	/** Project → General: its name (saved when you leave the field or press Enter), where it lives, and archiving. */
+	/** Project → General: its name (saved when you leave the field or press Enter), where it lives, archiving and deleting. */
 	let { backend, projectId }: { backend: BackendConnection; projectId: string } = $props();
 
 	const muteSave = new SaveState();
@@ -44,6 +45,13 @@
 
 		{#if backend.supports('project-archive')}
 			<ArchiveSection {backend} {projectId} />
+		{/if}
+		{#if backend.features?.includes('project-delete')}
+			<SettingsGroup title="Delete">
+				<SettingsRow label="Delete this project" hint="Remove its chats, tasks and files from {backend.name} for good. Your code stays." control="auto">
+					<ProjectDeleteButton {backend} {project} />
+				</SettingsRow>
+			</SettingsGroup>
 		{/if}
 	{/if}
 </SettingsSection>

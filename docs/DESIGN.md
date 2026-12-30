@@ -9381,6 +9381,25 @@ to its repository are taken off the repository's list. Commits, branches and oth
 - **Unlanded work.** Commits stay in the repository without a workspace. Uncommitted and git-ignored files in Kemiri's
   workspaces, and saved changes kept by earlier coordinator deletions, are erased. The preview names each workspace.
 
+On the web:
+
+- **Where.** Project settings → General has a Delete row below Archive, also for an archived or failed project. Settings →
+  Archived projects has a quiet Delete beside Unarchive. Both open one sheet (`ProjectDeleteSheet`): what goes, work that
+  would be lost with each workspace named (worst five first, the rest behind "Show all"), what is stopped, what stays.
+  The sentence about the code folder and the buttons stay outside the scrolling part. There is no name to type.
+- **Countdown.** `ProjectDeletions` (one per computer) subscribes before hello, so a reloaded page shows the countdown again.
+  `ProjectDeletionNotices` in the root layout shows it on every page. Undo stays until the server says it is over, whatever the
+  device's clock says. A lost connection drops countdowns.
+- **Leaving.** The tab that asked goes to the project list. Any other page of the project becomes `ProjectGone`, in place of the
+  route. `projectGone` is also true for a project missing from a list that has loaded. `KeptProjects` drops the project in the
+  same update, which ends its paused chats, their watches and page feeds.
+- **Forgetting.** `forgetProjects` clears memory first (seen marks, searches, alerts, mutes, pictures), then `localStorage`
+  through `project-device-data.ts`, after the chats are gone and once more two seconds later for saves on their way. After every
+  complete project list from a computer with `project-delete`, stored projects it lacks are forgotten the same way. A computer
+  that is offline, or whose list failed, loses nothing. A new stored key with a project in it belongs in that file and its test.
+- **Not attributed to a project, so kept until they age out:** folded page cards (page IDs, 200 at most), seen tab news (seven
+  days) and videos of a project that went while the device was away (100 at most). Folder picker history is about folders.
+
 What happens to each place:
 
 | Place | On deletion |

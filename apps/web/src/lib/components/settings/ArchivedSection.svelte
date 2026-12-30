@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
+	import ProjectDeleteButton from '#lib/components/ProjectDeleteButton.svelte';
 	import SaveStatus from '#lib/components/settings/SaveStatus.svelte';
 	import SettingsGroup from '#lib/components/settings/SettingsGroup.svelte';
 	import SettingsSection from '#lib/components/settings/SettingsSection.svelte';
@@ -12,7 +13,7 @@
 
 	/**
 	 * General → Archived projects: every backend's archived projects, each opening the project and carrying an
-	 * Unarchive button. The sidebar keeps its own collapsed list; this is the page for it.
+	 * Unarchive button and a quieter Delete. The sidebar keeps its own collapsed list; this is the page for it.
 	 */
 	const backends = $derived(harness.backends.filter((backend) => backend.supports('project-archive')));
 	const total = $derived(backends.reduce((count, backend) => count + archivedProjects(backend.projects).length, 0));
@@ -44,6 +45,7 @@
 								<span class="truncate text-sm font-semibold">{project.name}</span>
 								<span class="truncate font-mono text-xs text-muted-foreground">{project.path}</span>
 							</a>
+							{#if backend.features?.includes('project-delete')}<ProjectDeleteButton {backend} {project} named />{/if}
 							<div class="flex flex-col items-end gap-1">
 								<Button variant="outline" class="max-sm:h-11" disabled={save.status === 'saving'} onclick={() => void unarchive(backend, project.id)}>
 									{#if save.status === 'saving'}<Spinner data-icon="inline-start" />{:else}<ArchiveRestoreIcon data-icon="inline-start" />{/if}

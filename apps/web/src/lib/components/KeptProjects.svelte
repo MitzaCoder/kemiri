@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { codeViewOpen } from '#lib/code/code-chat.js';
 	import { harness, type BackendConnection } from '#lib/harness.svelte.js';
-	import { keepProjects } from '#lib/kept-projects.js';
+	import { keepProjects, projectGone } from '#lib/kept-projects.js';
 	import { PausableBackend } from '#lib/pausable-backend.svelte.js';
 	import ProjectChats from './ProjectChats.svelte';
 
@@ -17,7 +17,7 @@
 	const source = $derived(harness.backend(page.params.backend ?? ''));
 	const projectId = $derived(page.params.id ?? '');
 	const workerCodeRoute = $derived(page.route.id === '/b/[backend]/projects/[id]/workers/[workerId]' || page.route.id === '/b/[backend]/projects/[id]/threads/[threadId]/workers/[workerId]');
-	const open = $derived(source !== undefined && (chatRoute || (workerCodeRoute && codeViewOpen(page.url, source.features))));
+	const open = $derived(source !== undefined && !projectGone(source, projectId) && (chatRoute || (workerCodeRoute && codeViewOpen(page.url, source.features))));
 
 	let kept: readonly Project[] = [];
 	const shown = $derived.by((): Project | undefined => {
@@ -28,7 +28,7 @@
 	/** A deleted or archived project, a removed computer or one that signed this device out keeps nothing here. */
 	function valid({ source, projectId }: Project): boolean {
 		return harness.backends.includes(source) && source.connection.status !== 'closed' &&
-			(!source.projectsLoaded || source.projects.some(project => project.id === projectId && !project.archived));
+			!projectGone(source, projectId) && !source.projects.some(project => project.id === projectId && project.archived);
 	}
 	const projects = $derived(kept = keepProjects(kept, shown, valid));
 	// Stable order: moving an element would lose its reading place.

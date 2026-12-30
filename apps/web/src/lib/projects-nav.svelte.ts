@@ -53,6 +53,19 @@ class ProjectsNavigation {
 		} catch { /* Optional storage. */ }
 	}
 
+	/** Deleted projects, before their stored keys go: the next save would write these back. */
+	forgetProjects(backendId: string, gone: (projectId: string) => boolean) {
+		const owned = (key: string, prefix: string, separator: string) => {
+			const [backend, project] = key.slice(prefix.length).split(separator);
+			return key.startsWith(prefix) && backend === encodeURIComponent(backendId) && project !== undefined && gone(decodeURIComponent(project));
+		};
+		const without = <T>(record: Record<string, T>, prefix: string, separator: string) =>
+			Object.fromEntries(Object.entries(record).filter(([key]) => !owned(key, prefix, separator)));
+		this.seens = without(this.seens, '', '/');
+		this.#coordinatorSeens = without(this.#coordinatorSeens, 'aiki.coordinators.v1:', ':');
+		this.#lastCoordinators = without(this.#lastCoordinators, 'aiki.coordinators.v1:', ':');
+	}
+
 	#loaded = false;
 
 	/** Read what this browser remembers. Safe to call from every screen's onMount. */

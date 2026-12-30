@@ -5,6 +5,10 @@
 	import { alerts } from '#lib/alerts.svelte.js';
 	import LaterNotice from '#lib/components/LaterNotice.svelte';
 	import DeletionCountdown from '#lib/components/DeletionCountdown.svelte';
+	import ProjectDeletionNotices from '#lib/components/ProjectDeletionNotices.svelte';
+	import ProjectGone from '#lib/components/ProjectGone.svelte';
+	import { projectGone } from '#lib/kept-projects.js';
+	import { goto } from '$app/navigation';
 	import AlertStack from '#lib/components/alerts/AlertStack.svelte';
 	import AlertInbox from '#lib/components/alerts/AlertInbox.svelte';
 	import AttentionBadge from '#lib/components/alerts/AttentionBadge.svelte';
@@ -43,6 +47,16 @@
 
 	/** The project this route shows, if any: its chat, settings or a worker's transcript. */
 	const showing = $derived(currentProject(page.url.pathname));
+
+	/** The project of this route, once its computer says that it does not have it. */
+	const gone = $derived.by(() => {
+		const backend = page.params.id === undefined ? undefined : harness.backend(page.params.backend ?? '');
+		return backend && projectGone(backend, page.params.id!) ? { backend, projectId: page.params.id! } : undefined;
+	});
+	// The tab that deleted it needs no explanation. Its notice stays on the project list.
+	$effect(() => {
+		if (gone?.backend.projectDeletions.removed.get(gone.projectId)?.here) void goto('/', { replace: true });
+	});
 
 	// A project on screen is read as it arrives: its latest reply is what this browser has seen.
 	$effect(() => {
@@ -164,13 +178,15 @@
 		<ProjectsSidebar />
 		<div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 			<KeptProjects />
-			{@render children()}
+			{#if gone}{#key gone.projectId}<ProjectGone {...gone} />{/key}{:else}{@render children()}{/if}
 		</div>
 	</div>
 </CoordinatorCreation>
 <AlertStack />
-<div class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-[100] grid w-[min(28rem,94vw)] -translate-x-1/2 gap-2 text-sm">
+<!-- Above the message box, which stays usable while files are still being erased. -->
+<div style:--composer="{alerts.composerHeight}px" class="fixed bottom-[calc(max(1rem,env(safe-area-inset-bottom))+var(--composer))] left-1/2 z-[100] grid w-[min(28rem,94vw)] -translate-x-1/2 gap-2 text-sm">
 	{#each harness.backends as backend (backend.id)}
+		<ProjectDeletionNotices {backend} />
 		{#each backend.deletions.active as event (event.operationId)}
 			<div class="flex items-center gap-3 rounded-xl border border-(--chat-border) bg-popover p-3 text-popover-foreground shadow-lg" role="status">
 				<DeletionCountdown {backend} {event} />

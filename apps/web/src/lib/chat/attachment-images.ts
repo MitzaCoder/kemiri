@@ -17,6 +17,16 @@ function rememberBlobUrl(key: string, url: string): void {
 	}
 }
 
+/** Keys are `<computer>:/attachments/<project>/…`. */
+export function forgetAttachmentImages(backendId: string, gone: (projectId: string) => boolean): void {
+	const prefix = `${backendId}:/attachments/`;
+	for (const [key, url] of blobCache) {
+		if (!key.startsWith(prefix) || !gone(key.slice(prefix.length).split('/')[0]!)) continue;
+		blobCache.delete(key);
+		URL.revokeObjectURL(url);
+	}
+}
+
 export async function loadAttachmentUrl(
 	key: string,
 	url: string,

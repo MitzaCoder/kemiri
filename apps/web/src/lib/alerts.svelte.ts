@@ -227,6 +227,20 @@ class Alerts {
 		if (await this.unlockSounds()) this.#soundPlayer.play('urgent', this.volume);
 	}
 
+	/** Nothing of a deleted project stays in the list, on screen, in storage or in the sound history. */
+	forgetProjects(backendId: string, gone: (projectId: string) => boolean): void {
+		const keep = (row: AlertRow) => row.backendId !== backendId || row.alert.projectId === null || !gone(row.alert.projectId);
+		this.#setRows(this.rows.filter(keep));
+		if (this.details && !keep(this.details)) this.details = undefined;
+		const cached = cachedRows(backendId);
+		if (!cached.every(keep)) writeStored(ROWS_PREFIX + backendId, cached.filter(keep));
+		const quiet = (history: AlertSoundHistory): AlertSoundHistory => ({ ...history, softAt: Object.fromEntries(Object.entries(history.softAt)
+			.filter(([key]) => { const [backend, project] = JSON.parse(key) as [string, string | null]; return backend !== backendId || project === null || !gone(project); })) });
+		this.#soundHistory = quiet(this.#soundHistory);
+		const stored = readStored<AlertSoundHistory>(SOUND_HISTORY_KEY);
+		if (stored?.softAt) writeStored(SOUND_HISTORY_KEY, quiet(stored));
+	}
+
 	pruneMutedPopups(): void {
 		if (this.popups.length) this.#setRows(this.rows);
 	}

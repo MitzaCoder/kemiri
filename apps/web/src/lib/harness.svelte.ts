@@ -1,5 +1,9 @@
 import { sharedClient } from './pausable-backend.svelte.js';
+import { tick } from 'svelte';
 import { CoordinatorDeletions } from './coordinator-deletions.svelte.js';
+import { ProjectDeletions } from './project-deletions.svelte.js';
+import { forgetProjects } from './forget-projects.js';
+import { storedProjects } from './project-device-data.js';
 import { adminRequest } from './admin-commands.js';
 import type { AdminRequest } from '@kemiri/protocol';
 /**
@@ -103,6 +107,7 @@ export function modelLabel(model: ModelRef | null, models: readonly ModelInfo[])
 /** One backend's socket and the data the app has loaded from it. */
 export class BackendConnection {
 	readonly deletions: CoordinatorDeletions;
+	readonly projectDeletions: ProjectDeletions;
 	userName = $state("");
 	userSettingsLoaded = $state(false);
 	coordinatorCompaction = $state<CoordinatorCompaction>();
@@ -269,6 +274,11 @@ export class BackendConnection {
 			reconnect: { initialDelayMs: 300, maxDelayMs: 10_000, jitter: 0.2 },
 		});
 		this.deletions = new CoordinatorDeletions(this.client, this.id);
+		this.projectDeletions = new ProjectDeletions(this.client, (projectId, name) => {
+			this.projects = this.projects.filter(project => project.id !== projectId);
+			this.adminRequests = this.adminRequests.filter(request => request.projectId !== projectId);
+			this.#forgetProjects(new Set([projectId]), [name]);
+		});
 		this.client.subscribe((state) => {
 			const wasReady = this.#lastStatus === "ready";
 			this.connection = state;
@@ -474,9 +484,19 @@ export class BackendConnection {
 	}
 
 	async refreshProjects(): Promise<void> {
+		// Read before asking: a project added meanwhile must not look like one that is gone.
+		const known = new Map(this.projects.map(project => [project.id, project.name]));
+		let stored = new Set<string>();
+		try { stored = storedProjects(localStorage, this.id); } catch { /* Optional storage. */ }
 		try {
-			this.projects = sortProjects(await this.client.listProjects());
+			const projects = await this.client.listProjects();
+			this.projects = sortProjects(projects.filter(project => !this.projectDeletions.removed.has(project.id)));
 			this.projectsLoaded = true;
+			// A complete answer from this computer is the only thing that says a project went while this device was away.
+			if (!this.features?.includes("project-delete")) return;
+			const listed = new Set(projects.map(project => project.id));
+			const gone = new Set([...known.keys(), ...stored].filter(id => !listed.has(id)));
+			this.#forgetProjects(gone, [...known].flatMap(([id, name]) => gone.has(id) ? [name] : []));
 		} catch (error) {
 			this.lastError = messageOf(error);
 		}
@@ -671,7 +691,15 @@ export class BackendConnection {
 		await Promise.all([this.refreshCredentials(), this.refreshModels()]);
 	}
 
+	#forgetProjects(projectIds: ReadonlySet<string>, deleted: readonly string[]): void {
+		if (!projectIds.size) return;
+		const forget = () => forgetProjects(this.id, projectIds, { deleted, others: this.projects.map(project => project.name) });
+		// Its kept chats go in the next update and save their places on the way out. A save already under way lands soon after.
+		void tick().then(() => { forget(); setTimeout(forget, 2_000); });
+	}
+
 	upsertProject(project: ProjectSummary): void {
+		if (this.projectDeletions.removed.has(project.id)) return;
 		const index = this.projects.findIndex((entry) => entry.id === project.id);
 		const next = [...this.projects];
 		if (index === -1) next.push(project);

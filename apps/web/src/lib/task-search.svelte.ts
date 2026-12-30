@@ -8,6 +8,12 @@ import { refLabel } from './tasks.js';
 import { TaskSearchIndex } from './task-search.js';
 
 const queries = $state<Record<string, string>>({});
+export function forgetTaskSearches(backendId: string, gone: (projectId: string) => boolean): void {
+	for (const key of Object.keys(queries)) {
+		const [, backend, project] = key.split(':');
+		if (backend === backendId && project !== undefined && gone(project)) delete queries[key];
+	}
+}
 export function useTaskSearch(tasks: () => readonly BoardTask[], board: () => ProjectBoard | undefined, searchName: 'task' | 'answers' = 'task') {
 	const refs = useRefLinks();
 	const key = $derived(`aiki.${searchName}-search.v1:${page.params.backend ?? ''}:${page.params.id ?? ''}`);
