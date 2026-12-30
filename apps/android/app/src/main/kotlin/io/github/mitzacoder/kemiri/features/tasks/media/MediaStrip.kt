@@ -21,23 +21,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.mitzacoder.kemiri.features.chat.ArtifactThumb
-import io.github.mitzacoder.kemiri.features.chat.artifactTitle
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
-import io.github.mitzacoder.kemiri.protocol.Artifact
 import io.github.mitzacoder.kemiri.ui.components.LucideGlyph
 import io.github.mitzacoder.kemiri.ui.theme.Jarvis
 
 /**
- * The row of small pictures under the carousel (web `MediaStrip`): one per slide, the current one outlined and kept in
+ * The row of small pictures under the viewer (web `MediaStrip`): one per slide, the current one outlined and kept in
  * the middle, a tap jumps to it. A lazy row, so 50 items are 50 small elements of which a screenful loads. A small mark
- * shows the items that have a before/after partner.
+ * shows a before and its after.
  */
 @Composable
 internal fun MediaStrip(
     context: ProjectScreenContext,
-    items: List<Artifact>,
+    files: List<TaskFile>,
     index: Int,
-    paired: Set<String>,
     reducedMotion: Boolean,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -46,14 +43,14 @@ internal fun MediaStrip(
     val list = rememberLazyListState()
     val thumbWidth = 56.dp
     val density = LocalDensity.current
-    LaunchedEffect(index, items.size) {
-        if (index !in items.indices) return@LaunchedEffect
+    LaunchedEffect(index, files.size) {
+        if (index !in files.indices) return@LaunchedEffect
         val viewport = list.layoutInfo.viewportSize.width
         val offset = -((viewport - with(density) { thumbWidth.toPx() }) / 2f).toInt()
         val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
         when {
             reducedMotion -> list.scrollToItem(index, offset)
-            // On screen: slide the strip by the distance to the middle, as quickly as the carousel moves.
+            // On screen: slide the strip by the distance to the middle, as quickly as the pictures move.
             info != null -> list.animateScrollBy((info.offset - (viewport - info.size) / 2f), MediaMotion.strip())
             else -> list.scrollToItem(index, offset)
         }
@@ -64,7 +61,7 @@ internal fun MediaStrip(
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        itemsIndexed(items, key = { _, item -> item.id }) { at, item ->
+        itemsIndexed(files, key = { _, file -> file.id }) { at, file ->
             val current = at == index
             val shape = RoundedCornerShape(8.dp)
             Box(
@@ -73,12 +70,12 @@ internal fun MediaStrip(
                     .border(if (current) BorderStroke(2.dp, colors.accent2) else BorderStroke(1.dp, colors.border), shape)
                     .clickable(onClickLabel = "Show") { onSelect(at) }
                     .semantics {
-                        contentDescription = "Go to ${at + 1} of ${items.size}: ${artifactTitle(item)}"
+                        contentDescription = "Go to ${at + 1} of ${files.size}: ${file.title}"
                         selected = current
                     },
             ) {
-                ArtifactThumb(context, item, Modifier.fillMaxSize(), duration = false, play = false)
-                if (item.id in paired) Box(
+                ArtifactThumb(context, file.artifact, Modifier.fillMaxSize(), duration = false, play = false)
+                if (file.before != null) Box(
                     Modifier.padding(2.dp).size(16.dp).background(Color.Black.copy(alpha = .6f), CircleShape).align(Alignment.TopStart),
                     contentAlignment = Alignment.Center,
                 ) { LucideGlyph(MediaIcons.ArrowLeftRight, size = 10.dp, tint = Color.White) }

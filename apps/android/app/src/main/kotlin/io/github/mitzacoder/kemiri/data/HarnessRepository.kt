@@ -399,7 +399,7 @@ class HarnessRepository internal constructor(private val store: DeviceStore, pri
     suspend fun setCleanChat(clean: Boolean) = update { it.copy(cleanChat = clean) }
     suspend fun setTheme(palette: ThemePalette, mode: ThemeMode) = update { it.copy(palette = palette, mode = mode) }
     suspend fun resetReadingChoices() = update {
-        it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, mediaSeparate = false, taskRecordFolds = emptyMap())
+        it.copy(codeWrap = null, codeViewWrap = true, timelineNewestFirst = true, taskRecordFolds = emptyMap())
     }
     internal suspend fun setCodeFont(font: io.github.mitzacoder.kemiri.ui.theme.CodeFont) = update { it.copy(codeFont = font.id) }
     internal suspend fun setFontSize(kind: io.github.mitzacoder.kemiri.ui.theme.FontSizeKind, size: Int?) = update {
@@ -428,7 +428,6 @@ class HarnessRepository internal constructor(private val store: DeviceStore, pri
     suspend fun setTaskFamilyExpanded(backendKey: String, projectId: String, parentId: String, expanded: Boolean) = update {
         it.withFamilyExpansion(backendKey, projectId, parentId, expanded)
     }
-    suspend fun setMediaSeparate(on: Boolean) = update { it.copy(mediaSeparate = on) }
     /** Hides one deploy attempt's banner on this device until the next attempt. */
     suspend fun dismissDeploy(deploy: DeployStatus) = update { it.copy(dismissedDeploys = addDismissedDeploy(it.dismissedDeploys, deploy)) }
     suspend fun markSeen(key: String, projectId: String, entry: Long) = update {

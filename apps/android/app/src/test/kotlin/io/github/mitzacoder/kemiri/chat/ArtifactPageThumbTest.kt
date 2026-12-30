@@ -40,7 +40,7 @@ class ArtifactPageThumbTest {
     @Test fun listsUseSignedImmutableImagesNotWebViews() {
         val source = File("src/main/kotlin/io/github/mitzacoder/kemiri/features/chat/ArtifactPageThumb.kt").readText()
         assertTrue(source.contains("artifactVersionAddress(artifact)"))
-        assertTrue(source.contains("setQueryParameter(\"preview\", \"1\")"))
+        assertTrue(source.contains("setQueryParameter(\"preview\", if (sharp) \"large\" else \"1\")"))
         assertTrue(source.contains("boundsInWindow()"))
         assertTrue(source.contains("if (!visible || !online"))
         assertTrue(source.contains("AsyncImage(model = picture"))

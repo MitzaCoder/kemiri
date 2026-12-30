@@ -80,20 +80,20 @@ internal fun artifactDetailTime(value: String): String? = runCatching {
 }.getOrNull()
 /**
  * The viewer's line under the title (web `ArtifactDialog` facts): "Video · 0:20 · 307 KB · Main · for T2 · 24 min ago";
- * [exact] gives the saved time as a date instead.
+ * [exact] gives the saved time as a date instead, and [partName] the part of a request it was made for.
  */
-internal fun artifactDetailFacts(item: Artifact, now: Long = System.currentTimeMillis(), exact: Boolean = false): String = listOf(
+internal fun artifactDetailFacts(item: Artifact, now: Long = System.currentTimeMillis(), exact: Boolean = false, partName: String? = null): String = listOf(
     artifactKindLabel(item.kind), formatMediaDuration(item.durationSeconds), artifactDetailSize(item.size).orEmpty(), savedByLabel(item),
-    item.taskId?.takeIf { it.isNotBlank() }?.let { "for $it" }.orEmpty(),
+    partName?.let { "from “$it”" } ?: item.taskId?.takeIf { it.isNotBlank() }?.let { "for $it" }.orEmpty(),
     item.createdAt.takeIf { it.isNotBlank() }?.let { if (exact) artifactDetailTime(it).orEmpty() else relativeTime(it, now) }.orEmpty(),
 ).filter { it.isNotEmpty() }.joinToString(" · ")
 
 /** Under the media: the title, the facts (a tap shows the exact time), the note, and where the file was saved from. */
-@Composable internal fun ArtifactDetails(item: Artifact, copyPath: (String) -> Unit) {
+@Composable internal fun ArtifactDetails(item: Artifact, partName: String? = null, copyPath: (String) -> Unit) {
     var exact by remember(item.id) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(artifactTitle(item), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(artifactDetailFacts(item, exact = exact), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle,
+        Text(artifactDetailFacts(item, exact = exact, partName = partName), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgSubtle,
             modifier = Modifier.clickable(onClickLabel = if (exact) "Show how long ago" else "Show the exact time") { exact = !exact })
     }
     item.note?.takeIf { it.isNotBlank() }?.let {

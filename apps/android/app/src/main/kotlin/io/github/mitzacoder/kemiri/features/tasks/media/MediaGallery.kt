@@ -5,9 +5,10 @@ import java.text.Normalizer
 import java.time.Instant
 
 /**
- * The logic behind a task's media carousel, outside the composables so the JVM tests can reach it: a port of the web's
+ * The logic behind the picture viewer, outside the composables so the JVM tests can reach it: a port of the web's
  * `lib/media-gallery.ts` (tests mirror `apps/web/test/media-gallery.test.ts`) and of `normalizeTag`/`normalizeTags`
- * from `packages/protocol/src/artifacts.ts`. Design: docs/DESIGN.md "Artifact tags and the task media carousel".
+ * from `packages/protocol/src/artifacts.ts`. Design: docs/DESIGN.md "Artifact tags and the picture viewer". What a task's
+ * page shows: `TaskFileRules.kt`.
  */
 
 const val BEFORE_TAG = "before"
@@ -17,7 +18,7 @@ const val AFTER_TAG = "after"
 const val SLIDE_LOAD_RADIUS = 1
 
 /**
- * How long the carousel's motion takes, in milliseconds: the same numbers as the web's `MEDIA_MOTION`
+ * How long the viewer's motion takes, in milliseconds: the same numbers as the web's `MEDIA_MOTION`
  * (`lib/media-gallery.ts`), so both apps feel alike. Quick, with a strong ease-out (cubic-bezier(0.25, 1, 0.5, 1));
  * reduced motion uses none of them.
  */
@@ -26,10 +27,6 @@ object MediaMotion {
     const val slideMs = 220
     /** The thumbnail strip following the current slide. */
     const val stripMs = 180
-    /** The caption's cross-fade: in after [captionDelayMs], out in [captionOutMs]. */
-    const val captionMs = 110
-    const val captionDelayMs = 20
-    const val captionOutMs = 66
     /** The picture flying from its place in the task to full screen, and back. */
     const val viewerOpenMs = 260
     const val viewerCloseMs = 210
@@ -84,7 +81,7 @@ fun normalizeTags(tags: List<String>?): List<String> {
 /** An artifact's tags; none for a row from a server without tags. */
 fun Artifact.tagList(): List<String> = tags.orEmpty()
 
-/** Photos and videos are shown in the carousel; everything else is a plain file. */
+/** Photos, videos, audio and PDFs have a player or a picture; everything else is a plain file. */
 fun isMedia(artifact: Artifact): Boolean = artifact.kind in setOf("image", "video", "audio") || artifact.mimeType == "application/pdf"
 
 private fun savedAt(artifact: Artifact): Long = runCatching { Instant.parse(artifact.createdAt).toEpochMilli() }.getOrDefault(Long.MIN_VALUE)
@@ -105,7 +102,7 @@ fun splitMedia(artifacts: List<Artifact>): MediaSplit = MediaSplit(
     files = artifacts.filterNot(::isMedia).sortedWith(byTimeThenId.reversed()),
 )
 
-// --- tag chips and the filter ------------------------------------------------------------------------------------------
+// --- counting tags ------------------------------------------------------------------------------------------
 
 data class TagCount(val tag: String, val count: Int)
 
@@ -116,91 +113,30 @@ fun tagCounts(items: List<Artifact>): List<TagCount> {
     return counts.map { TagCount(it.key, it.value) }.sortedWith(compareByDescending<TagCount> { it.count }.thenBy { it.tag })
 }
 
-/** The items carrying [tag], or all of them for null. */
-fun filterByTag(items: List<Artifact>, tag: String?): List<Artifact> =
-    if (tag == null) items.toList() else items.filter { tag in it.tagList() }
-
-/** The chosen tag if some item still carries it, else all (null): a filter whose last item went away lets go. */
-fun resolveTagFilter(counts: List<TagCount>, tag: String?): String? = if (tag != null && counts.any { it.tag == tag }) tag else null
-
-/** "Screenshot 3 of 8: Checkout" for a slide; videos are "Video". The position counts the filtered media. */
-fun slideLabel(artifact: Artifact, index: Int, total: Int): String {
-    val noun = when (artifact.kind) { "video" -> "Video"; "audio" -> "Audio"; "file" -> "PDF"; else -> "Screenshot" }
-    val title = artifact.title?.trim()?.takeIf { it.isNotEmpty() } ?: artifact.name
-    return "$noun ${index + 1} of $total: $title"
-}
-
-// --- the carousel's position -----------------------------------------------------------------------------------------
-
-/** The slide nearest the middle of the viewport for a scroll offset, where slides repeat every [pitch] pixels. */
-fun nearestSlide(scrollLeft: Float, pitch: Float, count: Int): Int {
-    if (count <= 0 || !(pitch > 0f)) return 0
-    return Math.round(scrollLeft / pitch).coerceIn(0, count - 1)
-}
-
-/** The index a key moves to, or null for a key that does nothing. */
-fun stepIndex(index: Int, count: Int, key: String): Int? {
-    if (count <= 0) return null
-    val last = count - 1
-    return when (key) {
-        "ArrowLeft", "PageUp" -> maxOf(0, index - 1)
-        "ArrowRight", "PageDown" -> minOf(last, index + 1)
-        "Home" -> 0
-        "End" -> last
-        else -> null
-    }
-}
-
-/** The index to show after the list changed: the same artifact if it is still there, else the nearest position. */
-fun keepIndex(previous: List<Artifact>, index: Int, next: List<Artifact>): Int {
-    if (next.isEmpty()) return 0
-    val id = previous.getOrNull(index)?.id
-    val found = if (id == null) -1 else next.indexOfFirst { it.id == id }
-    return if (found >= 0) found else minOf(index, next.size - 1)
-}
-
 /** Whether a slide, [distance] steps from the active one, loads its full image or mounts a player. */
 fun loadsFull(distance: Int): Boolean = Math.abs(distance) <= SLIDE_LOAD_RADIUS
-
-data class SlideLook(val scale: Float, val opacity: Float)
-
-/**
- * How a slide looks at [offset] slides from the middle (fractional while scrolling): full size and brightness in the
- * middle, a little smaller and dimmer beside it, never beyond one step's worth.
- */
-fun slideLook(offset: Float): SlideLook {
-    val distance = minOf(1f, Math.abs(offset))
-    return SlideLook(scale = 1f - 0.07f * distance, opacity = 1f - 0.45f * distance)
-}
 
 // --- before and after ------------------------------------------------------------------------------------------------
 
 data class ComparePair(val before: Artifact, val after: Artifact)
 
-data class MediaSlide(val artifact: Artifact, val pair: ComparePair? = null)
+private val EXTENSION = Regex("\\.[^.]*$")
+private val NAME_SEPARATORS = Regex("[-_\\s]+")
+private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
 
-/** Collapse each filtered pair at its newest member, using after for the thumbnail/caption. */
-fun mediaSlides(items: List<Artifact>, separate: Boolean = false, partScope: (Artifact) -> String? = { null }): List<MediaSlide> {
-    val pairs = comparePairs(items, partScope)
-    val seen = HashSet<String>()
-    return buildList {
-        for (item in items) {
-            val pair = if (separate) null else pairs[item.id]
-            if (pair == null) add(MediaSlide(item))
-            else if (seen.add(pair.after.id)) add(MediaSlide(pair.after, pair))
-        }
-    }
+/** What a picture shows by its file name, without the tags in it: "cart--web-phone-after.png" is "cart". */
+fun pictureSubject(item: Artifact): String {
+    val stem = item.name.replace(EXTENSION, "")
+    val subject = stem.substringBefore("--")
+    if (subject != stem && subject.isNotEmpty()) return subject
+    val tags = item.tagList() + BEFORE_TAG + AFTER_TAG
+    return stem.split(NAME_SEPARATORS).filter { it.lowercase() !in tags }.joinToString("-").ifEmpty { stem }
 }
 
-fun mediaSlideLabel(slide: MediaSlide, index: Int, total: Int): String =
-    if (slide.pair == null) slideLabel(slide.artifact, index, total)
-    else "Before and after: ${slide.artifact.title?.trim()?.takeIf { it.isNotEmpty() } ?: slide.artifact.name}"
-
-/** Retain either member's position when toggling pairs, filtering or changing tags. */
-fun mediaSlideIndex(slides: List<MediaSlide>, artifactId: String?, fallback: Int): Int {
-    if (slides.isEmpty() || artifactId == null) return 0
-    val found = slides.indexOfFirst { it.artifact.id == artifactId || it.pair?.before?.id == artifactId }
-    return if (found >= 0) found else fallback.coerceIn(0, slides.lastIndex)
+/** What a picture shows by its title, without the tags in it; empty without a title. */
+fun titleSubject(item: Artifact): String {
+    val tags = item.tagList() + BEFORE_TAG + AFTER_TAG
+    return item.title.orEmpty().lowercase().split(NOT_WORD).filter { it.isNotEmpty() && it !in tags }.joinToString(" ")
 }
 
 /** The tags besides before and after, sorted: what two items must share to be a pair. */
@@ -209,32 +145,47 @@ private fun otherTagsKey(item: Artifact): String =
 
 /**
  * The before/after pairs among [items], by artifact ID (both members of a pair map to it). Only images are paired. A
- * `before` and an `after` are a pair when their other tags are the same set; several with the same other tags pair in
- * order (the first before with the first after, by save time). An item with both tags, or whose other tags have no
- * partner, is unpaired. Give the items as filtered: a pair needs both of them in the list.
- * When the request gathers proof from parts, only pair images within the same part.
+ * `before` and an `after` of one task are a pair when their other tags are the same set. Several with the same other tags
+ * pair by file name, then by title, in save order. What is left pairs only when it is one of each. An item with both tags,
+ * or without a partner, is unpaired.
  */
-fun comparePairs(items: List<Artifact>, partScope: (Artifact) -> String? = { null }): Map<String, ComparePair> {
+fun comparePairs(items: List<Artifact>): Map<String, ComparePair> {
     class Group { val befores = ArrayList<Artifact>(); val afters = ArrayList<Artifact>() }
     val groups = LinkedHashMap<Pair<String?, String>, Group>()
     for (item in items.sortedWith(byTimeThenId)) {
         if (item.kind != "image") continue
-        val tags = item.tagList()
-        val before = BEFORE_TAG in tags
-        val after = AFTER_TAG in tags
-        if (before == after) continue
-        val group = groups.getOrPut(partScope(item) to otherTagsKey(item)) { Group() }
+        val before = BEFORE_TAG in item.tagList()
+        if (before == AFTER_TAG in item.tagList()) continue
+        val group = groups.getOrPut(item.taskId to otherTagsKey(item)) { Group() }
         (if (before) group.befores else group.afters).add(item)
     }
     val pairs = LinkedHashMap<String, ComparePair>()
     for (group in groups.values) {
-        for (at in 0 until minOf(group.befores.size, group.afters.size)) {
-            val pair = ComparePair(group.befores[at], group.afters[at])
-            pairs[pair.before.id] = pair
-            pairs[pair.after.id] = pair
+        fun join(before: Artifact, after: Artifact) {
+            val pair = ComparePair(before, after)
+            pairs[before.id] = pair
+            pairs[after.id] = pair
+            group.befores -= before
+            group.afters -= after
         }
+        for (nameOf in listOf(::pictureSubject, ::titleSubject)) for (after in group.afters.toList()) {
+            val name = nameOf(after)
+            if (name.isNotEmpty()) group.befores.find { nameOf(it) == name }?.let { join(it, after) }
+        }
+        // Different names can still be one view, but only when there is no choice.
+        if (group.befores.size == 1 && group.afters.size == 1) join(group.befores[0], group.afters[0])
     }
     return pairs
+}
+
+/**
+ * The tags of the other half of a pair after one half's tags changed from [previous] to [next]. A pair needs the same tags on
+ * both halves, so both take the change, except for the marks that say which half is which.
+ */
+fun tagsOfOtherHalf(other: List<String>, previous: List<String>, next: List<String>): List<String> {
+    fun isMark(tag: String) = tag == BEFORE_TAG || tag == AFTER_TAG
+    val kept = other.filter { isMark(it) || it in next || it !in previous }
+    return kept + next.filter { !isMark(it) && it !in previous && it !in kept }
 }
 
 /** The share of the width the divider sits at, 0 to 100. */
@@ -253,9 +204,6 @@ fun dividerAfterKey(position: Float, key: String, shift: Boolean): Float? {
         else -> null
     }
 }
-
-/** The divider position for a pointer at [x] over a box starting at [left] and [width] wide. */
-fun dividerAtPointer(x: Float, left: Float, width: Float): Float = if (width > 0f) clampPercent((x - left) / width * 100f) else 50f
 
 // --- editing tags ----------------------------------------------------------------------------------------------------
 

@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -40,13 +41,15 @@ internal fun TaskSheetBar(sheet: TaskSheetState, titleInBar: Boolean, onMoveToCo
         val tone = if (!status.detailsSupported && sheet.task.state?.liveWorkSince != null) TaskStatusTone.Working else taskStateTone(sheet.task)
         val titleShown = titleInBar || sheet.editing
         BoxWithConstraints(Modifier.weight(1f)) {
-            val chipWidth = (maxWidth * (if (titleShown) .5f else 1f)).coerceIn(56.dp, 220.dp)
+            // The status keeps its whole word and the title takes what is left. Large text leaves no room for a title.
+            val fontScale = LocalDensity.current.fontScale
+            val chipWidth = maxWidth.coerceAtMost(220.dp * fontScale.coerceAtLeast(1f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val kind = taskMascotKind(sheet.task).takeIf { LocalTaskMascots.current }
                 if (partPage == null) TaskStatusMenu(status.title, tone, status.waitingEnabled, !status.saving && !sheet.editing, status.onChoose, maxWidth = chipWidth,
                     mascot = kind?.let { { TaskStateMascot(sheet.task, it) } })
                 else TaskStatusBadge(status.title, tone, Modifier.widthIn(max = chipWidth))
-                if (titleShown) TaskBarTitle(sheet.task.title, Modifier.weight(1f))
+                if (titleShown && fontScale <= 1.3f) TaskBarTitle(sheet.task.title, Modifier.weight(1f))
             }
         }
         if (onReviewCode != null) IconButton(onClick = onReviewCode) { LucideGlyph(Lucide.Code, size = 18.dp, contentDescription = "Review code changes") }

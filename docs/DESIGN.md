@@ -5390,8 +5390,8 @@ this path, and the coordinator receives only the final answer plus remaining nam
 Decided with the user on 2026-11-08. Contract in `packages/protocol/src/artifacts.ts` (`Artifact.tags`,
 `artifacts.update`, the tag helpers), feature `artifact-tags`. Web code: `apps/web/src/lib/media-gallery.ts` (pure logic,
 tests in `apps/web/test/media-gallery.test.ts`) and `apps/web/src/lib/components/artifacts/Media*.svelte`. Android has
-its own port. The web task page shows files by the rules in "The files of a task" (T866). The inline carousel, its tag
-filter and the choice to show pairs singly, described below, are what Android still has until T869.
+its own port in `features/tasks/media/`. Both task pages show files by the rules in "The files of a task" (T866, T869). The
+earlier inline carousel, its tag filter and the choice to show pairs singly are gone.
 
 - **Tags are free-form short words.** `Artifact.tags` is optional (a row saved before tags, or by an older server, reads as
   none; a row with no tags has no key). The server normalises with `normalizeTags` from the protocol package, so every
@@ -5414,13 +5414,12 @@ filter and the choice to show pairs singly, described below, are what Android st
   `artifacts.changed` (`deleted: false`) to every connection, which the live lists already take in as a replacement.
   Errors: `unknown_artifact`. The app offers tag editing only when the hello's features hold
   `artifact-tags`; on older backends it still shows no tags (there are none).
-- **Gallery titles and pages (T234).** Titles sit above each grid tile/preview and above each image/video carousel
-  slide, including peeking neighbours. Long grid/slide titles wrap to two lines; page rows show the full title.
+- **Gallery titles and pages (T234).** Titles sit above each grid tile/preview and below each task picture.
+  Long grid titles wrap to two lines; page rows show the full title.
   HTML is recognised by MIME or extension with the viewer's existing predicate. Project/conversation lists stably
   put pages first, labelled **Page**, with a scaled 800×450, non-interactive render instead of a text-file icon.
   Their kind filters place **Page** immediately after All (Pages for more than one); **Text** counts only non-HTML
   text. The UI category reuses the same HTML predicate for counts and filtering, without changing the stored kind.
-  Android's task Files puts page cards before the media carousel and ordinary file rows; page groups initially show four.
   Opening a page still uses the ordinary artifact dialog/Android route, preserving Page/Source and review actions.
   **Static HTML previews (F112).** The project tab, library shelves, chat cards and task lists share one static
   thumbnail component on each platform. Only cells near the viewport ask for an image. A missing preview shows the
@@ -5513,8 +5512,8 @@ filter and the choice to show pairs singly, described below, are what Android st
   `rowToHold` names the row he reads when `LazyColumn` would not keep it by itself: a line above a card that is being
   read, a card that folds under the top edge or goes away, or history that arrives under the "earlier messages" line.
   An automatic fold only moves while the chat follows its end.
-- **The files of a task (T866, web; binding for Android).** `lib/task-files.ts` decides, `task-files.test.ts` holds the
-  examples. A `before` picture and its `after` are one thing with the after's ID, also in every count. The page shows
+- **The files of a task (T866 on the web, T869 on Android).** `lib/task-files.ts` and `TaskFileRules.kt` decide.
+  `fixtures/task-files.json` holds the examples, which `task-files.test.ts` and `TaskFilesTest.kt` both read. A `before` picture and its `after` are one thing with the after's ID, also in every count. The page shows
   one large picture, up to three small ones and up to three documents by name (four, if that is all of them). “See all
   N” opens the rest. The order has these steps, and the first file leads:
   1. Files that a block in Summary, Results or Not done names, in that order.
@@ -5536,7 +5535,7 @@ filter and the choice to show pairs singly, described below, are what Android st
   - **Names.** The title, else the file name in words. Files of one name get the tags that tell them apart. A pair drops
     “before” and “after” at the end of its title.
   - **Pairs.** `comparePairs` joins pictures of one task whose other tags are equal: first by the subject in the file name,
-    then by title, and what is left only when it is one before and one after. Android still pairs leftovers by save time.
+    then by title, and what is left only when it is one before and one after.
   - **Looks (`TaskFiles`, `LeadTaskFile`, `TaskFileTile`, `FileFrame`, `TaskDocumentList`).** The large picture's height is
     reserved before it loads: 16:9, or upright for the tag `phone`. The frame then takes the picture's own shape, so nothing
     empty stands around it. An upright one has its name beside it. Small pictures are 16:10 from the top. A page and a
@@ -5549,10 +5548,13 @@ filter and the choice to show pairs singly, described below, are what Android st
     A pair needs equal tags on both halves, so a tag changed on one half changes on the other too (`tagsOfOtherHalf`),
     except `before` and `after`. Delete takes one half and says which. The other half stays in the viewer.
     Pages and documents open in `ArtifactDialog`, which names the part too.
-- **The Files section of a task on Android** shows pages first, **Media** (images, videos, audio and PDFs) as a carousel, and **other files**
-  (text, audio, anything else) as the simple row list under it, opening `ArtifactDialog` as before. Media
-  opens **newest save first** on web and Android. The strip, tag filters and automatic report previews use that
-  same order. A new version updates `createdAt` on the stable artifact. Live updates preserve the selected slide.
+  - **On Android** the same names stand in `TaskFiles.kt`, `FileFrame.kt`, `AllTaskFiles.kt`, `TaskFileLayers.kt` and
+    `MediaViewer.kt`. Pages and documents open on the artifact screen. `TaskFilesState` keeps what is open, the filter and
+    the place in See all, and lives in `TaskSheet`, because turning the phone switches between window and sheet.
+    `TaskFileLayers` stands outside the page's list and makes the changes to tags and files. See all and the viewer are
+    windows of their own, so back closes one after the other. On a phone held sideways the viewer's words stand beside the
+    picture. `PictureShapes` remembers shapes while the app runs, so a picture seen before has its frame from the start.
+    At a font scale above 1.3 the task's top bar leaves the title out, so the status keeps its whole word.
 - **The viewer's size follows the kind (T161).** `ArtifactDialog` sizes itself with `artifactDialogSizing`
   (`lib/dialog-layout.ts`): a Markdown page may reach `min(90dvh, 64rem)` tall and `min(60rem, 92vw)` wide, an HTML page
   the same height and `min(75rem, 92vw)` wide, and images, audio and files keep exactly the size they had.
@@ -5610,62 +5612,21 @@ filter and the choice to show pairs singly, described below, are what Android st
   ("the first 256 KiB of 3 MB … a page cannot be shown whole, so this is its source; download it for the rest"), and
   Page still draws what loaded, with the note saying the page is partial. Markdown and other kinds keep the source view
   they had.
-- **Filter chips** above the carousel: `All` and one chip per tag with its count, most used first, then alphabetical;
-  untagged media is only in All. A chip filters the carousel (and the viewer); a tag whose last item went away falls back to
-  All. Shown only when some media has a tag.
-- **The carousel.** One large slide at a time, the neighbours peeking (slide 84% of the available width, with no desktop
-  width cap since D27's full-width Files section). The inline stage height follows the available width, with an 18rem
-  minimum and a 60dvh ceiling; it stays fixed as slides change so the scroll pitch is constant. It is a native scroll-snap row
-  (`scroll-snap-type: x mandatory`, `scroll-snap-stop: always`), so touch swipes get the platform's momentum and snapping;
-  the neighbours are dimmed and scaled slightly, with the scale following the scroll position. Arrow buttons (hidden on
-  touch-only devices), ←/→, Home and End when the carousel has focus, and a **thumbnail strip** below (the current one
-  outlined and kept in view) move between slides. The active slide is the one nearest the centre; tapping a peeking
-  neighbour scrolls to it. Moves are a 220 ms own ease-out animation (`MEDIA_MOTION`). Reduced motion: no animated scrolling and no scale animation.
-- **The caption** under the slide: its tags as chips (the editor's entry point), the facts line, and the note as
-  Markdown. The title is above each inline slide (T234); the full-screen viewer keeps its title bar and caption.
-  The note is Markdown clamped to three lines with "more". It cross-fades when the slide changes. The slide's accessible name is
-  "Screenshot 3 of 8: <title>" ("Video 3 of 8: …"; the position is among the filtered media).
-- **Videos** play in the slide with the existing `ArtifactVideo` (resume place, speed, controls). Only the active slide and
-  its neighbours mount a video player at all; the others show the first-frame thumbnail. A video **pauses when it stops
-  being the active slide**, and the viewer starts the video if the slide's was playing. Full images load only for slides
-  within one step of the active one; the strip and the far slides use the lazy thumbnail (`ArtifactThumb`), so 50 items cost
-  50 small elements and a handful of loaded images.
-- **The viewer** is the same carousel full screen (`MediaViewer.svelte`): one slide per screen width, image zoom and pan
-  with the existing maths (`lib/artifacts.ts`: wheel, pinch, double tap/click, +/−/0), the title bar, the caption below,
-  the thumbnail strip, and tag editing. It opens from a slide with a **shared-element zoom**: the image is animated from the
-  slide's on-screen rectangle to its fitted rectangle (FLIP with the Web Animations API), the backdrop fading in. **Swipe
-  down at fit** (or Escape, the close button, a click beside the image) closes it; the image follows the finger, the
-  backdrop fades, and on release it flies back **into the slide the viewer ended on** (the carousel is scrolled to it first).
-  Horizontal swipes at fit change slide natively (touch-action `pan-x`); zoomed, the image pans instead. A tap on an image slide
-  opens the viewer; a video slide has an expand button (its own tap plays it). Reduced motion: a plain fade, no flight.
-- **Before/after compare.** `comparePairs` pairs media by this rule: only **images**; a `before` item and an `after` item are
-  a pair when their *other* tags are the same set (`web, phone, before` pairs with `web, phone, after`; `before` alone pairs
-  with `after` alone). Several items with the same other tags pair in order: the first `before` with the first `after`, the
-  second with the second, by save time. An item whose other tags have no partner, or an item carrying both `before` and
-  `after`, is unpaired. Both items must be in the filtered set; filtering by `before` alone hides the offer, so with a tag
-  filter the pair is found among what the filter shows. Each pair is **one slide**, at the position of its newest member,
-  showing the compare view by default: the *after* image over the *before*, a draggable divider (touch drag on the handle only, so a
-  swipe elsewhere still changes slide), a `role="slider"` handle with ←/→ (Shift for a bigger step, Home/End to the ends),
-  "Before" and "After" labels. The strip uses the after image with a split badge; slide positions and the strip count the
-  pair once (filter chip counts still count source artifacts). A **Show singly / Compare pairs** toggle in the slide and
-  viewer switches all pairs to ordinary individual pages, keeping access to either image, its tags and download. The choice
-  is stored per device (`DeviceSettings.mediaSeparate` in Android DataStore);
-  compare is the default. The after image supplies the pair caption; its accessible slide name is
-  "Before and after: <caption>". Opening a pair by tap or expand opens compare in the viewer too. Compare retains its
-  existing fit-only view (zoom/pan are available on the individual pages). Divider drags start only at the handle; swipes
-  elsewhere still change slides. Its keyboard controls are unchanged.
-- **Editing tags in the app.** In the caption (and the viewer) a pencil opens an inline editor: the current tags as removable
+- **Playing and loading.** Only the file in view and its neighbours load a full picture or mount a player, the rest show
+  thumbnails. A recording pauses when it is no longer the one in view.
+- **Zoom and closing.** Images zoom and pan (wheel, pinch, double tap or click, +/−/0). The picture grows from its place on
+  the page and returns there on close. A swipe down at fit also closes it, and a horizontal swipe changes the file.
+  Reduced motion: a plain fade, no flight.
+- **Before/after compare.** The *after* image lies over the *before* with a draggable divider. A touch drag starts only
+  at the handle, so a swipe elsewhere still changes the file or scrolls the page. The handle is a slider (←/→, Shift for a
+  bigger step, Home/End to the ends). The strip uses the after image with a split badge.
+- **Editing tags in the app.** Under "Details and tags" an inline editor shows the current tags as removable
   chips and an input that completes from the task's tags, then the project's other tags (read from the project's newest
   artifacts), then the suggested set. Enter or comma adds, Backspace on an empty input removes the last, Escape closes.
-  Each change is one `artifacts.update`; the live list brings the stored row back. The input runs `normalizeTag` first.
-- **Accessibility.** The carousel is a labelled region (`aria-roledescription="carousel"`) with slides as groups
-  (`aria-roledescription="slide"`, "Screenshot 3 of 8: …"), the active slide announced politely when it changes, visible
-  focus rings on every control, all motion off under `prefers-reduced-motion`.
-- **Android** (built, `apps/android/.../features/tasks/media/`): `HorizontalPager` with `contentPadding` peeking, a `LazyRow`
-  strip, a viewer in its own `Dialog` with a hand-made shared-element flight (the slide's picture rectangle is read with
-  `positionOnScreen`, the viewer animates a top-left-origin transform from it, `flightTransform`), zoom/pan/pull-down in
-  `pointerInput`, and a compare slider whose divider drags only from its handle strip. Motion numbers are `MediaMotion`
-  (`slideMs`, `captionMs`, `viewerOpenMs`, `viewerCloseMs`), with the values of the web's `MEDIA_MOTION`.
+  Each changed file is one `artifacts.update`; the live list brings the stored row back. The input runs `normalizeTag` first.
+- **Android's viewer**: `HorizontalPager`, a `LazyRow` strip and its own `Dialog` with a hand-made shared-element flight
+  (the picture's rectangle is read with `positionOnScreen` into `PictureRects`, the viewer animates a top-left-origin
+  transform from it, `flightTransform`), and zoom, pan and pull-down in `pointerInput`. Motion numbers are `MediaMotion`.
 
 ## Tasks as the place to read
 

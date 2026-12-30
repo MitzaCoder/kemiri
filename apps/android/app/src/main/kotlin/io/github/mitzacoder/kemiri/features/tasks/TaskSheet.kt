@@ -24,6 +24,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mitzacoder.kemiri.features.chat.ComposerQuotes
 import io.github.mitzacoder.kemiri.features.chat.LocalQuoteHandler
+import io.github.mitzacoder.kemiri.features.tasks.media.TaskFilesState
+import io.github.mitzacoder.kemiri.features.tasks.media.rememberTaskFilesState
 import io.github.mitzacoder.kemiri.features.tasks.page.*
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -45,6 +47,7 @@ fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Un
     }
     // Above the choice of window, so that turning the phone keeps what was open.
     val workSection = rememberWorkSectionState(taskId)
+    val files = rememberTaskFilesState(taskId)
     val latestDismiss by rememberUpdatedState(onDismiss)
     val quoteToChat: (String) -> Unit = remember(context.route) {
         { text -> ComposerQuotes.send(context.route, text); latestDismiss() }
@@ -66,7 +69,7 @@ fun TaskSheet(context: ProjectScreenContext, taskId: String, onDismiss: () -> Un
                     // Safe drawing already includes the IME. Keep it at the sheet root so the reply and
                     // reading area share the same available height and consume the bottom inset once.
                     Box(Modifier.fillMaxSize().windowInsetsPadding(taskSheetInsets(sideSheet))) {
-                        key(taskId) { TaskSheetContent(context, taskId, onDismiss, previousTaskId, bodyState, workSection, deviceSettings) }
+                        key(taskId) { TaskSheetContent(context, taskId, onDismiss, previousTaskId, bodyState, workSection, files, deviceSettings) }
                     }
                 }
                 overlay()
@@ -111,7 +114,7 @@ internal fun BoardView.forTaskSheet(task: BoardTask, previousTaskId: String?): T
 
 @Composable
 private fun TaskSheetContent(context: ProjectScreenContext, taskId: String, onDismiss: () -> Unit, previousTaskId: String?, bodyState: LazyListState,
-    workSection: WorkSectionState, deviceSettings: TaskSheetPreferences,
+    workSection: WorkSectionState, files: TaskFilesState, deviceSettings: TaskSheetPreferences,
 ) {
     val board = context.board
     val loaded by remember(board) { board.select { it.loaded } }
@@ -147,7 +150,7 @@ private fun TaskSheetContent(context: ProjectScreenContext, taskId: String, onDi
 
     val relatedBoard by remember(board, task, previousTaskId) { board.select { it.forTaskSheet(task, previousTaskId) } }
         .collectAsStateWithLifecycle(remember(board, task, previousTaskId) { board.view.value.forTaskSheet(task, previousTaskId) })
-    val sheet = rememberTaskSheetState(context, task, relatedBoard, deviceSettings, previousTaskId, bodyState, workSection,
+    val sheet = rememberTaskSheetState(context, task, relatedBoard, deviceSettings, previousTaskId, bodyState, workSection, files,
         onDismiss, onTaskSaved = { if (archivedTask?.id == task.id) archivedTask = it })
     LaterActionHost(context, Modifier.fillMaxSize()) { OnePageTaskView(sheet) }
 }

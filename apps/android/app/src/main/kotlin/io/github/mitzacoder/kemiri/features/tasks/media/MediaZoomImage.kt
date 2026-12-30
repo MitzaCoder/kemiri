@@ -48,7 +48,7 @@ internal class ViewerPage {
     }
 }
 
-/** How a page is flown: where it is between the slide (0) and its own place (1), and what 0 looks like. */
+/** How a page is flown: where it is between the page behind (0) and its own place (1), and what 0 looks like. */
 @Stable
 internal class FlightState(val progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D> = Animatable(1f)) {
     var start by mutableStateOf(Flight(0f, 0f, 1f, 1f))
@@ -73,7 +73,6 @@ internal fun MediaZoomImage(
     onDismiss: () -> Unit,
     page: ViewerPage,
     flight: FlightState,
-    slideRects: SlideRects,
     modifier: Modifier = Modifier,
 ) {
     val android = LocalContext.current
@@ -89,7 +88,7 @@ internal fun MediaZoomImage(
     val report by rememberUpdatedState(onZoom)
     val dismiss by rememberUpdatedState(onDismiss)
     fun fitted(): ZoomSize {
-        val size = if (currentNatural.width > 0f) currentNatural else slideRects.natural(artifact.id)?.let { ZoomSize(it.first, it.second) } ?: ZoomSize(0f, 0f)
+        val size = if (currentNatural.width > 0f) currentNatural else PictureShapes.natural(artifact)?.let { ZoomSize(it.first, it.second) } ?: ZoomSize(0f, 0f)
         val r = containedRect(size.width, size.height, Rect(0f, 0f, currentBox.width, currentBox.height))
         return if (size.width <= 0f) ZoomSize(currentBox.width, currentBox.height) else ZoomSize(r.width, r.height)
     }
@@ -152,7 +151,7 @@ internal fun MediaZoomImage(
                 }
             }
             .graphicsLayer {
-                // The flight: the page grows from the slide's rectangle (origin top left); the pull carries it on.
+                // The flight: the page grows from the picture's rectangle on the page (origin top left); the pull carries it on.
                 if (active) {
                     val f = flight.progress.value
                     val start = flight.start
@@ -175,6 +174,7 @@ internal fun MediaZoomImage(
                 onSuccess = { state ->
                     val size = state.painter.intrinsicSize
                     natural = ZoomSize(size.width, size.height)
+                    if (size.height > 0f) PictureShapes.put(artifact, size.width / size.height)
                     ready = true
                     source.loaded()
                     report(clampZoom(currentZoom, fitted(), currentBox))

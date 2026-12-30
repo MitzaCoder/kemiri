@@ -41,7 +41,7 @@ internal fun ArtifactPageThumb(context: ProjectScreenContext, artifact: Artifact
 
 /** Pixels only. No HTML source or WebView enters a list, and offscreen cells do not mint signed URLs. */
 @Composable
-internal fun HtmlArtifactThumbnail(context: ProjectScreenContext, artifact: Artifact, modifier: Modifier = Modifier) {
+internal fun HtmlArtifactThumbnail(context: ProjectScreenContext, artifact: Artifact, modifier: Modifier = Modifier, large: Boolean = false, contentScale: ContentScale = ContentScale.Fit) {
     val client = context.backend.client
     val connection by client.state.collectAsStateWithLifecycle()
     val version = artifactVersionAddress(artifact)
@@ -51,11 +51,13 @@ internal fun HtmlArtifactThumbnail(context: ProjectScreenContext, artifact: Arti
     var url by remember(client, artifact.projectId, version) { mutableStateOf<String?>(null) }
     var ready by remember(url) { mutableStateOf(false) }
     val online = connection.status == ConnectionStatus.Ready && connection.supports("artifact-thumbnails")
+    // An older backend would answer the large picture with the page itself.
+    val sharp = large && connection.supports("chat-pages")
     LaunchedEffect(client, artifact.projectId, version, visible, online, connection.generation) {
         if (!visible || !online || url != null && ready) return@LaunchedEffect
         try {
             val signed = client.request(ArtifactsUrlRequest(projectId = artifact.projectId, artifactId = version))
-            url = signed.url.toHttpUrl().newBuilder().setQueryParameter("preview", "1").build().toString()
+            url = signed.url.toHttpUrl().newBuilder().setQueryParameter("preview", if (sharp) "large" else "1").build().toString()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Keep the titled placeholder. */ }
     }
@@ -68,7 +70,7 @@ internal fun HtmlArtifactThumbnail(context: ProjectScreenContext, artifact: Arti
     }, contentAlignment = Alignment.Center) {
         if (!ready) Text(artifactTitle(artifact), Modifier.padding(3.dp).clearAndSetSemantics {},
             style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Jarvis.colors.fgMuted)
-        if (visible && picture != null) AsyncImage(model = picture, contentDescription = null, contentScale = ContentScale.Fit,
+        if (visible && picture != null) AsyncImage(model = picture, contentDescription = null, contentScale = contentScale, alignment = Alignment.TopCenter,
             modifier = Modifier.matchParentSize(), onSuccess = { ready = true }, onError = { ready = false })
     }
 }

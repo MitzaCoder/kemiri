@@ -3,7 +3,6 @@ import type { Artifact } from "@kemiri/protocol";
 import {
 	addTags,
 	clampPercent,
-	comparePairs,
 	containedRect,
 	dividerAfterKey,
 	dividerAtPointer,
@@ -12,7 +11,6 @@ import {
 	loadsFull,
 	nearestSlide,
 	pictureSubject,
-	tagsOfOtherHalf,
 	projectTags,
 	removeTag,
 	MEDIA_MOTION,
@@ -115,77 +113,12 @@ describe("carousel position", () => {
 
 });
 
-describe("comparePairs", () => {
-	it("pairs a before with the after that has the same other tags, in either order", () => {
-		const after = artifact({ tags: ["after", "web", "phone"] });
-		const before = artifact({ tags: ["web", "phone", "before"] });
-		const pairs = comparePairs([after, before]);
-		expect(pairs.get(before.id)).toEqual({ before, after });
-		expect(pairs.get(after.id)).toBe(pairs.get(before.id));
-		expect(pairs.size).toBe(2);
-	});
-
-	it("does not pair items whose other tags differ", () => {
-		const items = [
-			artifact({ tags: ["web", "phone", "before"] }),
-			artifact({ tags: ["web", "desktop", "after"] }),
-			artifact({ tags: ["web", "before"] }),
-			artifact({ tags: ["web", "phone", "dark", "after"] }),
-		];
-		expect(comparePairs(items).size).toBe(0);
-	});
-
-	it("pairs a bare before with a bare after", () => {
-		const before = artifact({ tags: ["before"] });
-		const after = artifact({ tags: ["after"] });
-		expect(comparePairs([before, after]).get(before.id)?.after).toBe(after);
-	});
-
-	it("pairs several of a kind by file name, then by title, in any order", () => {
-		const tags = (state: string) => ["web", "phone", state];
-		const cart = [artifact({ name: "cart--web-phone-before.png", tags: tags("before") }), artifact({ name: "cart--web-phone-after.png", tags: tags("after") })] as const;
-		const plain = [artifact({ name: "phone-list-before.png", tags: tags("before") }), artifact({ name: "after-list-phone.png", tags: tags("after") })] as const;
-		const titled = [artifact({ title: "The door, before", tags: tags("before") }), artifact({ title: "The door, after", tags: tags("after") })] as const;
-		const pairs = comparePairs([titled[1], cart[1], plain[0], titled[0], plain[1], cart[0]]);
-		for (const [before, after] of [cart, plain, titled]) expect(pairs.get(before.id)).toEqual({ before, after });
-		expect(pairs.size).toBe(6);
-	});
-
-	it("does not guess between several leftovers", () => {
-		const b1 = artifact({ tags: ["web", "before"] });
-		const b2 = artifact({ tags: ["web", "before"] });
-		const a1 = artifact({ tags: ["web", "after"] });
-		expect(comparePairs([b1, b2, a1]).size).toBe(0);
-		expect(comparePairs([b1, a1]).size).toBe(2);
-	});
-
-	it("stays a pair when the tags of one half change", () => {
-		const before = { tags: ["web", "before"] };
-		expect(tagsOfOtherHalf(before, ["web", "after"], ["web", "after", "checkout"])).toEqual(["web", "before", "checkout"]);
-		expect(tagsOfOtherHalf(before, ["web", "after"], ["after"])).toEqual(["before"]);
-		// Taking the mark off is how a pair is undone, and the other half keeps its own.
-		expect(tagsOfOtherHalf(before, ["web", "after"], ["web"])).toEqual(["web", "before"]);
-	});
-
-	it("does not pair pictures of two tasks", () => {
-		expect(comparePairs([artifact({ taskId: "T2", tags: ["before"] }), artifact({ taskId: "T3", tags: ["after"] })]).size).toBe(0);
-	});
-
+// Which pictures pair up: fixtures/task-files.json, read by task-files.test.ts.
+describe("before and after", () => {
 	it("reads the subject from a file name", () => {
 		expect(pictureSubject({ name: "order-form--web-dark-after.png", tags: ["web", "dark", "after"] })).toBe("order-form");
 		expect(pictureSubject({ name: "order-form-dark-after.png", tags: ["dark", "after"] })).toBe("order-form");
 		expect(pictureSubject({ name: "after.png", tags: ["after"] })).toBe("after");
-	});
-
-	it("ignores videos, items with both tags, and untagged items", () => {
-		const items = [
-			artifact({ kind: "video", tags: ["web", "before"] }),
-			artifact({ kind: "video", tags: ["web", "after"] }),
-			artifact({ tags: ["web", "before", "after"] }),
-			artifact({ tags: ["web", "after"] }),
-			artifact(),
-		];
-		expect(comparePairs(items).size).toBe(0);
 	});
 });
 

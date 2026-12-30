@@ -10,6 +10,7 @@ import io.github.mitzacoder.kemiri.data.*
 import io.github.mitzacoder.kemiri.features.coordinators.coordinator
 import io.github.mitzacoder.kemiri.features.panels.panelData
 import io.github.mitzacoder.kemiri.features.tasks.media.ARTIFACT_TAGS_FEATURE
+import io.github.mitzacoder.kemiri.features.tasks.media.TaskFilesState
 import io.github.mitzacoder.kemiri.features.tasks.page.*
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
 import io.github.mitzacoder.kemiri.protocol.*
@@ -26,6 +27,7 @@ internal data class TaskSheetState(
     val previousTaskTitle: String?,
     val bodyState: LazyListState,
     val workSection: WorkSectionState,
+    val files: TaskFilesState,
     val onDismiss: () -> Unit,
     val threads: List<ThreadSummary>,
     val coordinatorTitle: String?,
@@ -111,6 +113,7 @@ internal fun rememberTaskSheetState(
     previousTaskId: String?,
     bodyState: LazyListState,
     workSection: WorkSectionState,
+    files: TaskFilesState,
     onDismiss: () -> Unit,
     onTaskSaved: (BoardTask) -> Unit,
 ): TaskSheetState {
@@ -221,7 +224,7 @@ internal fun rememberTaskSheetState(
     return TaskSheetState(
         context = context, task = task, tasks = view.relatedTasks, archivedLinks = view.archivedLinks,
         previousTaskId = previousTaskId, previousTaskTitle = view.previousTaskTitle,
-        bodyState = bodyState, workSection = workSection, onDismiss = onDismiss,
+        bodyState = bodyState, workSection = workSection, files = files, onDismiss = onDismiss,
         threads = threads, coordinatorTitle = coordinatorTitle, coordinatorMessagesEnabled = connection.supports("coordinator-messages"),
         workers = workers, artifacts = artifactFeed?.value?.artifacts.orEmpty(),
         requestDigest = digestSupported, partPage = partPage, partProof = partProof,

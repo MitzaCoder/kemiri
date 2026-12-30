@@ -82,7 +82,7 @@ internal fun preferSoftwareVideoDecoder(hardware: String): Boolean = hardware.co
  * tap shows or hides the controls), and seeks when a time in its note is tapped ([seeks]). [compact] is the chat's
  * player (web `compact`): no taller than 352dp, play, the time bar and [onExpand]'s full-screen button only; it plays
  * at once with [autoplay] and keeps its place before [onExpand] (told whether it was playing), so the viewer picks up there.
- * The task carousel's slide passes [frameModifier] (the player fills the slide), pauses it by turning [active] off, and
+ * The viewer's slide passes [frameModifier] (the player fills the slide), pauses it by turning [active] off, and
  * follows whether it plays through [onPlayingChange].
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -198,7 +198,7 @@ internal fun ArtifactMedia(
     LaunchedEffect(seeks, player) {
         seeks?.collect { seconds -> player.seekTo(seconds * 1000L); player.play(); resumedAt = null }
     }
-    // A carousel slide that stops being the active one stops playing.
+    // A slide that stops being the active one stops playing.
     LaunchedEffect(player, active) { if (!active) player.pause() }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player,lifecycle) {

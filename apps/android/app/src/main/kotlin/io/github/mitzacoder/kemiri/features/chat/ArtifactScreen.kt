@@ -162,6 +162,9 @@ fun ArtifactScreen(
                 }
             }) { Text(if(deletion == ArtifactDeleteState.Sending) "Deleting…" else "Delete", color = MaterialTheme.colorScheme.error) } })
     }
+    val partName by remember(context.board, artifact?.taskId) {
+        context.board.select { board -> artifact?.taskId?.let { board.task(it) }?.takeIf { it.requestId != null }?.title }
+    }.collectAsStateWithLifecycle(initialValue = null)
     val fullHeight = belowViewer == null && !deleted && artifact?.let { artifactUsesFullHeight(it.kind, it.name, it.mimeType) } == true
     SideEffect { onFullHeightChange(fullHeight) }
     // HTML is a document viewport, not media inside a scrolling details sheet. The caller supplies system insets.
@@ -180,6 +183,7 @@ fun ArtifactScreen(
                     reviewCount = review?.review?.comments?.size ?: 0, reviewComments = review?.review?.comments.orEmpty(),
                     onReviewPin = { review?.preview(it) }, onReviewTray = { review?.showTray() },
                     htmlActions = { dismiss ->
+                        partName?.let { Text("From “$it”", Modifier.widthIn(max = 256.dp).padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = Jarvis.colors.fgMuted) }
                         val index = versions.indexOfFirst { it.id == artifact?.id }
                         if (versions.size > 1) {
                             DropdownMenuItem(text = { Text("Previous version") }, enabled = index > 0, onClick = { selectedVersion = versions[index - 1].version; dismiss() })
@@ -271,8 +275,8 @@ fun ArtifactScreen(
                 val linkers = LocalTextLinkers.current
                 val noteStyles = noteTimeLinkStyles()
                 val noteLinker = remember(videoDuration, noteStyles) { NoteTimeLinker(videoDuration, noteStyles) { seeks.tryEmit(it) } }
-                if (item.kind == "video") CompositionLocalProvider(LocalTextLinkers provides listOf(noteLinker) + linkers) { ArtifactDetails(item, ::copy) }
-                else ArtifactDetails(item, ::copy)
+                if (item.kind == "video") CompositionLocalProvider(LocalTextLinkers provides listOf(noteLinker) + linkers) { ArtifactDetails(item, partName, ::copy) }
+                else ArtifactDetails(item, partName, ::copy)
             }
             val root = latestArtifact
             if (belowViewer != null && root != null && artifact != null) {

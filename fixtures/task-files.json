@@ -1,0 +1,297 @@
+{
+	"about": "The files of a task: which leads, the order, names and pairs. Both apps test these (docs/DESIGN.md). An artifact's ID is its name, its tags come from the name unless given, and it is saved at 12:minute:second.",
+	"order": [
+		{
+			"name": "a page about the result, then the state now",
+			"artifacts": [
+				{"name": "form--web-before.png", "minute": 0, "second": 1},
+				{"name": "walk--web-after.webm", "minute": 0, "second": 3},
+				{"name": "form--web-after.png", "minute": 0, "second": 2},
+				{"name": "result.html", "minute": 20, "second": 4}
+			],
+			"ids": ["result.html", "form--web-after.png", "walk--web-after.webm"]
+		},
+		{
+			"name": "what the report shows comes first, in its order, and naming a before names its pair",
+			"artifacts": [
+				{"name": "form--web-before.png", "minute": 0, "second": 1},
+				{"name": "walk--web-after.webm", "minute": 0, "second": 3},
+				{"name": "form--web-after.png", "minute": 0, "second": 2},
+				{"name": "result.html", "minute": 20, "second": 4}
+			],
+			"cited": ["walk--web-after.webm", "form--web-before.png"],
+			"ids": ["walk--web-after.webm", "form--web-after.png", "result.html"]
+		},
+		{
+			"name": "not the newest screenshot by accident",
+			"artifacts": [
+				{"name": "form--web-before.png", "minute": 0, "second": 1},
+				{"name": "form--web-after.png", "minute": 0, "second": 2},
+				{"name": "next-bug--web-before.png", "minute": 50, "second": 5},
+				{"name": "some-screen.png", "minute": 55, "second": 6}
+			],
+			"ids": ["form--web-after.png", "some-screen.png", "next-bug--web-before.png"]
+		},
+		{
+			"name": "a page from before the first picture of the result was a plan",
+			"artifacts": [{"name": "plan.html", "minute": 0, "second": 7}, {"name": "built--web-after.png", "minute": 30, "second": 8}],
+			"ids": ["built--web-after.png", "plan.html"]
+		},
+		{
+			"name": "a page leads when no picture shows a result",
+			"artifacts": [{"name": "plan.html", "minute": 0, "second": 7}, {"name": "sketch.png", "minute": 30, "second": 9}],
+			"ids": ["plan.html", "sketch.png"]
+		},
+		{
+			"name": "taking the first picture again does not turn the page about it into a plan",
+			"artifacts": [{"name": "built--web-after.png", "minute": 30, "second": 8, "savedAgainMinute": 59}, {"name": "about.html", "minute": 40, "second": 10}],
+			"ids": ["about.html", "built--web-after.png"]
+		},
+		{
+			"name": "a page held back from the chat only feeds another one",
+			"artifacts": [{"name": "template.html", "minute": 0, "second": 11, "showInChat": false}, {"name": "shot.png", "minute": 0, "second": 12}],
+			"ids": ["shot.png", "template.html"]
+		},
+		{
+			"name": "the task itself comes before its parts",
+			"artifacts": [{"name": "part--web-after.png", "minute": 0, "second": 13, "taskId": "T2", "partIds": ["T2"]}, {"name": "whole--web-after.png", "minute": 0, "second": 14}],
+			"ids": ["whole--web-after.png", "part--web-after.png"]
+		},
+		{
+			"name": "one view does not fill the row with its variants, and the wide one stands for it",
+			"artifacts": [
+				{"name": "form--phone-light-after.png", "minute": 0, "second": 15},
+				{"name": "form--web-light-after.png", "minute": 0, "second": 16},
+				{"name": "form--web-dark-after.png", "minute": 0, "second": 17},
+				{"name": "list--web-light-after.png", "minute": 0, "second": 18}
+			],
+			"ids": ["form--web-light-after.png", "list--web-light-after.png", "form--phone-light-after.png", "form--web-dark-after.png"]
+		},
+		{
+			"name": "files saved together keep their order, and a later round comes first",
+			"artifacts": [
+				{"name": "later--web-after.png", "minute": 40, "second": 22},
+				{"name": "third--phone-after.png", "minute": 1, "second": 21},
+				{"name": "second--web-after.png", "minute": 1, "second": 20},
+				{"name": "first--web-after.png", "minute": 1, "second": 19}
+			],
+			"ids": ["later--web-after.png", "first--web-after.png", "second--web-after.png", "third--phone-after.png"]
+		},
+		{
+			"name": "a missing file goes last, and its partner stands alone",
+			"artifacts": [
+				{"name": "form--web-after.png", "minute": 0, "second": 2},
+				{"name": "form--web-before.png", "minute": 0, "second": 1},
+				{"name": "found.png", "minute": 0, "second": 23}
+			],
+			"missing": ["form--web-after.png"],
+			"ids": ["found.png", "form--web-before.png", "form--web-after.png"]
+		}
+	],
+	"frontRow": [
+		{
+			"name": "the best files",
+			"artifacts": [
+				{"name": "a--web-after.png", "minute": 0, "second": 1},
+				{"name": "b--web-after.png", "minute": 0, "second": 2},
+				{"name": "c--web-after.png", "minute": 40, "second": 3}
+			],
+			"ids": ["c--web-after.png", "a--web-after.png", "b--web-after.png"]
+		},
+		{
+			"name": "files in the row keep their places, and a new one takes a free place",
+			"artifacts": [
+				{"name": "a--web-after.png", "minute": 0, "second": 1},
+				{"name": "b--web-after.png", "minute": 0, "second": 2},
+				{"name": "c--web-after.png", "minute": 40, "second": 3}
+			],
+			"shown": ["a--web-after.png", "b--web-after.png"],
+			"ids": ["a--web-after.png", "b--web-after.png", "c--web-after.png"]
+		},
+		{
+			"name": "a shown before turns into the pair when its after arrives",
+			"artifacts": [
+				{"name": "d--web-before.png", "minute": 0, "second": 4},
+				{"name": "d--web-after.png", "minute": 0, "second": 5},
+				{"name": "c--web-after.png", "minute": 40, "second": 3}
+			],
+			"shown": ["d--web-before.png"],
+			"ids": ["d--web-after.png", "c--web-after.png"]
+		},
+		{
+			"name": "four at most",
+			"artifacts": [
+				{"name": "a--web-after.png", "minute": 0, "second": 1},
+				{"name": "b--web-after.png", "minute": 0, "second": 2},
+				{"name": "c--web-after.png", "minute": 40, "second": 3},
+				{"name": "d.png", "minute": 0, "second": 6},
+				{"name": "e.png", "minute": 0, "second": 7}
+			],
+			"ids": ["c--web-after.png", "a--web-after.png", "b--web-after.png", "d.png"]
+		},
+		{"name": "documents are not in it", "artifacts": [{"name": "run.log", "minute": 0, "second": 8}], "ids": []}
+	],
+	"titles": [
+		{"artifacts": [{"name": "order-form--web-after.png", "minute": 0, "second": 9}], "titles": ["Order form"]},
+		{
+			"artifacts": [{"name": "form--web-light-after.png", "minute": 0, "second": 10}, {"name": "form--web-dark-after.png", "minute": 0, "second": 11}],
+			"titles": ["Form, light", "Form, dark"]
+		},
+		{
+			"artifacts": [
+				{"name": "x-before.png", "minute": 0, "second": 12, "tags": ["before"], "title": "The form before"},
+				{"name": "x-after.png", "minute": 0, "second": 13, "title": "The form after", "tags": ["after"]}
+			],
+			"titles": ["The form"]
+		},
+		{
+			"artifacts": [
+				{"name": "x-before.png", "minute": 0, "second": 14, "tags": ["before"], "title": "The form, before"},
+				{"name": "x-after.png", "minute": 0, "second": 15, "title": "The new form, after", "tags": ["after"]}
+			],
+			"titles": ["The new form"]
+		},
+		{
+			"artifacts": [
+				{"name": "x-before.png", "minute": 0, "second": 16, "tags": ["before"]},
+				{"name": "x-after.png", "minute": 0, "second": 17, "title": "The form before and after", "tags": ["after"]}
+			],
+			"titles": ["The form before and after"]
+		},
+		{"artifacts": [{"name": "run-2.log", "minute": 0, "second": 18}, {"name": "plan-b.html", "minute": 0, "second": 19}], "titles": ["plan-b.html", "run-2.log"]}
+	],
+	"kindFilters": [
+		{
+			"name": "quick to look through",
+			"artifacts": [
+				{"name": "shot-0.png", "minute": 0, "second": 20},
+				{"name": "shot-1.png", "minute": 0, "second": 21},
+				{"name": "shot-2.png", "minute": 0, "second": 22},
+				{"name": "shot-3.png", "minute": 0, "second": 23},
+				{"name": "shot-4.png", "minute": 0, "second": 24},
+				{"name": "shot-5.png", "minute": 0, "second": 25},
+				{"name": "shot-6.png", "minute": 0, "second": 26},
+				{"name": "shot-7.png", "minute": 0, "second": 27},
+				{"name": "shot-8.png", "minute": 0, "second": 28},
+				{"name": "shot-9.png", "minute": 0, "second": 29},
+				{"name": "shot-10.png", "minute": 0, "second": 30},
+				{"name": "shot-11.png", "minute": 0, "second": 31}
+			],
+			"filters": []
+		},
+		{
+			"name": "one kind only",
+			"artifacts": [
+				{"name": "shot-0.png", "minute": 0, "second": 20},
+				{"name": "shot-1.png", "minute": 0, "second": 21},
+				{"name": "shot-2.png", "minute": 0, "second": 22},
+				{"name": "shot-3.png", "minute": 0, "second": 23},
+				{"name": "shot-4.png", "minute": 0, "second": 24},
+				{"name": "shot-5.png", "minute": 0, "second": 25},
+				{"name": "shot-6.png", "minute": 0, "second": 26},
+				{"name": "shot-7.png", "minute": 0, "second": 27},
+				{"name": "shot-8.png", "minute": 0, "second": 28},
+				{"name": "shot-9.png", "minute": 0, "second": 29},
+				{"name": "shot-10.png", "minute": 0, "second": 30},
+				{"name": "shot-11.png", "minute": 0, "second": 31},
+				{"name": "shot-12.png", "minute": 0, "second": 32}
+			],
+			"filters": []
+		},
+		{
+			"name": "many files of two kinds",
+			"artifacts": [
+				{"name": "shot-0.png", "minute": 0, "second": 20},
+				{"name": "shot-1.png", "minute": 0, "second": 21},
+				{"name": "shot-2.png", "minute": 0, "second": 22},
+				{"name": "shot-3.png", "minute": 0, "second": 23},
+				{"name": "shot-4.png", "minute": 0, "second": 24},
+				{"name": "shot-5.png", "minute": 0, "second": 25},
+				{"name": "shot-6.png", "minute": 0, "second": 26},
+				{"name": "shot-7.png", "minute": 0, "second": 27},
+				{"name": "shot-8.png", "minute": 0, "second": 28},
+				{"name": "shot-9.png", "minute": 0, "second": 29},
+				{"name": "shot-10.png", "minute": 0, "second": 30},
+				{"name": "shot-11.png", "minute": 0, "second": 31},
+				{"name": "run.log", "minute": 0, "second": 33}
+			],
+			"filters": [["picture", "Pictures", 12], ["document", "Documents", 1]]
+		}
+	],
+	"kindWords": [["a.html", "Page"], ["a.webm", "Recording"], ["a.png", "Picture"], ["a.log", "LOG"], ["way.tour.json", "Code tour"], ["Makefile", "File"]],
+	"notes": [["After.", null], [" ", null], ["After the rain.", "After the rain."]],
+	"citedFiles": [
+		{
+			"blocks": {
+				"notDone": [{"kind": "proof", "text": "b", "artifactRef": {"artifactId": "b"}}],
+				"results": [{"kind": "outcome", "text": "x"}, {"kind": "proof", "text": "a", "artifactRef": {"artifactId": "a", "version": 2}}]
+			},
+			"ids": ["a", "b"]
+		},
+		{"blocks": null, "ids": []}
+	],
+	"pairs": [
+		{
+			"name": "the same other tags, in either order",
+			"artifacts": [{"name": "a.png", "minute": 0, "second": 1, "tags": ["after", "web", "phone"]}, {"name": "b.png", "minute": 0, "second": 2, "tags": ["web", "phone", "before"]}],
+			"pairs": [["b.png", "a.png"]]
+		},
+		{
+			"name": "different other tags",
+			"artifacts": [
+				{"name": "a.png", "minute": 0, "second": 3, "tags": ["web", "phone", "before"]},
+				{"name": "b.png", "minute": 0, "second": 4, "tags": ["web", "desktop", "after"]},
+				{"name": "c.png", "minute": 0, "second": 5, "tags": ["web", "before"]},
+				{"name": "d.png", "minute": 0, "second": 6, "tags": ["web", "phone", "dark", "after"]}
+			],
+			"pairs": []
+		},
+		{
+			"name": "by file name, then by title, in any order",
+			"artifacts": [
+				{"name": "door-2.png", "minute": 0, "second": 7, "title": "The door, after", "tags": ["web", "phone", "after"]},
+				{"name": "cart--web-phone-after.png", "minute": 0, "second": 8},
+				{"name": "phone-list-before.png", "minute": 0, "second": 9, "tags": ["web", "phone", "before"]},
+				{"name": "door-1.png", "minute": 0, "second": 10, "title": "The door, before", "tags": ["web", "phone", "before"]},
+				{"name": "after-list-phone.png", "minute": 0, "second": 11, "tags": ["web", "phone", "after"]},
+				{"name": "cart--web-phone-before.png", "minute": 0, "second": 12}
+			],
+			"pairs": [["cart--web-phone-before.png", "cart--web-phone-after.png"], ["door-1.png", "door-2.png"], ["phone-list-before.png", "after-list-phone.png"]]
+		},
+		{
+			"name": "no guess between several leftovers",
+			"artifacts": [
+				{"name": "a.png", "minute": 0, "second": 13, "tags": ["web", "before"]},
+				{"name": "b.png", "minute": 0, "second": 14, "tags": ["web", "before"]},
+				{"name": "c.png", "minute": 0, "second": 15, "tags": ["web", "after"]}
+			],
+			"pairs": []
+		},
+		{
+			"name": "one leftover of each",
+			"artifacts": [{"name": "a.png", "minute": 0, "second": 16, "tags": ["web", "before"]}, {"name": "c.png", "minute": 0, "second": 17, "tags": ["web", "after"]}],
+			"pairs": [["a.png", "c.png"]]
+		},
+		{
+			"name": "not across two tasks",
+			"artifacts": [{"name": "a.png", "minute": 0, "second": 18, "tags": ["before"], "taskId": "T2"}, {"name": "b.png", "minute": 0, "second": 19, "tags": ["after"], "taskId": "T3"}],
+			"pairs": []
+		},
+		{
+			"name": "only pictures with one of the two marks",
+			"artifacts": [
+				{"name": "a.webm", "minute": 0, "second": 20, "tags": ["web", "before"]},
+				{"name": "b.webm", "minute": 0, "second": 21, "tags": ["web", "after"]},
+				{"name": "c.png", "minute": 0, "second": 22, "tags": ["web", "before", "after"]},
+				{"name": "d.png", "minute": 0, "second": 23, "tags": ["web", "after"]},
+				{"name": "e.png", "minute": 0, "second": 24}
+			],
+			"pairs": []
+		}
+	],
+	"tagsOfOtherHalf": [
+		{"other": ["web", "before"], "previous": ["web", "after"], "next": ["web", "after", "checkout"], "tags": ["web", "before", "checkout"]},
+		{"other": ["web", "before"], "previous": ["web", "after"], "next": ["after"], "tags": ["before"]},
+		{"other": ["web", "before"], "previous": ["web", "after"], "next": ["web"], "tags": ["web", "before"]}
+	]
+}

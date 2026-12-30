@@ -61,7 +61,6 @@ internal fun AppearanceSection(repository: HarnessRepository) {
     val codeWrap by repository.collectSettings { it.codeWrap }
     val codeViewWrap by repository.collectSettings { it.codeViewWrap }
     val timelineNewestFirst by repository.collectSettings { it.timelineNewestFirst }
-    val mediaSeparate by repository.collectSettings { it.mediaSeparate }
     val taskRecordFolds by repository.collectSettings { it.taskRecordFolds }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -159,7 +158,6 @@ internal fun AppearanceSection(repository: HarnessRepository) {
             })
             SettingsRow("Wrap source and diffs", hint = if (codeViewWrap) "Wrap lines" else "Scroll sideways")
             SettingsRow("Timeline order", hint = if (timelineNewestFirst) "Newest first" else "Oldest first")
-            SettingsRow("Before and after images", hint = if (mediaSeparate) "Show separately" else "Compare side by side")
             SettingsRow("Task details rows", hint = if (taskRecordFolds.isEmpty()) "All closed at first" else "Remember your open and closed rows")
             GroupRow {
                 OutlinedButton(onClick = { scope.launch { repository.resetReadingChoices() } }) { Text("Reset reading choices") }

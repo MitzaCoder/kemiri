@@ -1,5 +1,6 @@
 package io.github.mitzacoder.kemiri.features.chat
 
+import android.widget.Toast
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +23,9 @@ import okhttp3.OkHttpClient
 private val downloadHttp = OkHttpClient.Builder().build()
 
 /** SAF is an explicit user save: only file contents reach the selected document, never its signed URL. */
-@Composable internal fun ArtifactDownloadAction(context: ProjectScreenContext, artifact: Artifact?, viewerArtifactId: String, canSave: Boolean, menuItem: Boolean = false,
+private val DownloadIcon = io.github.mitzacoder.kemiri.ui.components.LucideIcon("download", "M12 15V3", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5")
+
+@Composable internal fun ArtifactDownloadAction(context: ProjectScreenContext, artifact: Artifact?, viewerArtifactId: String, canSave: Boolean, menuItem: Boolean = false, barIcon: Boolean = false,
     fileEntryLabel: String? = null, onFileUnavailable: () -> Unit = {},
 ) {
     val resolver = LocalContext.current.contentResolver
@@ -88,6 +91,13 @@ private val downloadHttp = OkHttpClient.Builder().build()
             Text(fileEntryLabel)
             Text(if (saving) "Saving…" else "HTML view", style = MaterialTheme.typography.bodySmall)
         }
+    }
+    else if (barIcon) {
+        IconButton(enabled = enabled, onClick = startSave) { LucideGlyph(DownloadIcon, size = 20.dp, contentDescription = if (saving) "Saving" else "Save a copy") }
+        // The bar has no room for words.
+        val android = LocalContext.current
+        LaunchedEffect(status) { status?.let { Toast.makeText(android, it, Toast.LENGTH_SHORT).show() } }
+        return
     }
     else if (menuItem) DropdownMenuItem(text = { Text(if (saving) "Saving…" else "Save a copy…") }, enabled = enabled, onClick = startSave)
     else OutlinedButton(enabled = enabled, onClick = startSave) {

@@ -29,7 +29,7 @@ import io.github.mitzacoder.kemiri.features.chat.RichMarkdown
 import io.github.mitzacoder.kemiri.features.chat.clockTime
 import io.github.mitzacoder.kemiri.features.coordinators.*
 import io.github.mitzacoder.kemiri.features.tasks.*
-import io.github.mitzacoder.kemiri.features.tasks.media.TaskFiles
+import io.github.mitzacoder.kemiri.features.tasks.media.*
 import io.github.mitzacoder.kemiri.navigation.Destination
 import io.github.mitzacoder.kemiri.navigation.PanelTab
 import io.github.mitzacoder.kemiri.navigation.ProjectScreenContext
@@ -89,6 +89,11 @@ internal fun OnePageTaskView(sheet: TaskSheetState) {
     val work = sheet.workSection
     SideEffect { work.update(sheet.work.parts) }
     val folds = rememberDetailsFolds(sheet)
+    val shownArtifacts = sheet.files.current(sheet.artifacts)
+    val cited = remember(task.report) { citedArtifactIds(task.report) }
+    val missingFiles = sheet.files.missingKeys
+    val files = remember(shownArtifacts, cited, missingFiles) { orderTaskFiles(shownArtifacts, cited, missingFiles) }
+    TaskFileLayers(context, files, sheet)
     val messages = rememberCoordinatorMessages(context, sheet.coordinatorMessagesEnabled, task.id).takeIf { sheet.coordinatorMessagesEnabled }
     val requests by context.backend.client.adminRequests.collectAsStateWithLifecycle()
     val hasApps = visibleApps(LocalProjectApps.current?.list?.apps.orEmpty(), task.id).isNotEmpty()
@@ -117,7 +122,7 @@ internal fun OnePageTaskView(sheet: TaskSheetState) {
                     addWork(sheet, work, gap(), wide, nextLine)
                 }
                 TaskPageSection.Apps -> if (hasApps) this += PageItem("apps", gap()) { TaskApps(task.id) }
-                TaskPageSection.Files -> if (sheet.artifacts.isNotEmpty()) this += PageItem("files", gap()) { Files(sheet) }
+                TaskPageSection.Files -> if (files.isNotEmpty()) this += PageItem("files", gap()) { TaskFiles(context, files, sheet.files, finished = sheet.stage == TaskPageStage.Finished) }
                 TaskPageSection.Report -> if (showsReport(sheet)) this += PageItem("report", gap()) { Report(sheet) }
                 TaskPageSection.NotDone -> if (sheet.fields.showNotDone || sheet.derivedNotDone.isNotEmpty()) this += PageItem("not-done", gap()) { NotDone(sheet) }
                 TaskPageSection.Next -> if (sheet.nextPlacement == ReportNextPlacement.Next && nextLine == null) this += PageItem("next", gap()) {
@@ -261,15 +266,6 @@ private fun Request(sheet: TaskSheetState, idle: Boolean) = PageSection(null) {
     RequestText(sheet)
     DoneWhen(sheet, asSection = true)
     if (idle) Text("Nobody works on this yet.", style = TaskPageType.body, color = Jarvis.colors.fgMuted)
-}
-
-@Composable
-private fun Files(sheet: TaskSheetState) = PageSection("Files", sheet.artifacts.size.toString()) {
-    val parts = sheet.task.partsDigest?.parts.takeIf { sheet.requestDigest }
-    val origins = remember(parts, sheet.artifacts) {
-        if (parts == null) emptyMap() else sheet.artifacts.mapNotNull { artifact -> proofPartOrigin(artifact, parts)?.let { artifact.id to it } }.toMap()
-    }
-    TaskFiles(sheet.context, sheet.artifacts, onUpdateTags = sheet.onUpdateArtifactTags, proofPartOrigins = origins)
 }
 
 private fun resultMissing(sheet: TaskSheetState) =

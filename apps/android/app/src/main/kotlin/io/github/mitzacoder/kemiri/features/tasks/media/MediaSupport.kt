@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import io.github.mitzacoder.kemiri.data.ClientException
 import io.github.mitzacoder.kemiri.data.ConnectionStatus
 import io.github.mitzacoder.kemiri.data.request
 import io.github.mitzacoder.kemiri.features.chat.MEDIA_RETRY_LIMIT
@@ -22,11 +23,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
-/** Lucide icons the carousel needs that `Lucide` does not have (@lucide/svelte, ISC license; see LUCIDE-LICENSE.txt). */
+/** Lucide icons the viewer needs that `Lucide` does not have (@lucide/svelte, ISC license; see LUCIDE-LICENSE.txt). */
 internal object MediaIcons {
-    val Tag = LucideIcon("tag", "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z", "M7.5 7.5h.01")
     val ArrowLeftRight = LucideIcon("arrow-left-right", "M8 3 4 7l4 4", "M4 7h16", "m16 21 4-4-4-4", "M20 17H4")
-    val Expand = LucideIcon("maximize-2", "M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6")
     val ChevronsLeftRight = LucideIcon("chevrons-left-right", "m9 7-5 5 5 5", "m15 7 5 5-5 5")
     val ZoomIn = LucideIcon("zoom-in", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0", "M21 21L16.65 16.65", "M11 8L11 14", "M8 11L14 11")
     val ZoomOut = LucideIcon("zoom-out", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0", "M21 21L16.65 16.65", "M8 11L14 11")
@@ -34,12 +33,13 @@ internal object MediaIcons {
 }
 
 /**
- * A signed URL for an artifact's bytes, minted only while [enabled] (a slide far from the active one asks for nothing)
+ * A signed URL for an artifact's bytes, minted only while [enabled] (a picture far from the one in view asks for nothing)
  * and renewed before it expires. [MediaUrl.failed] asks for a fresh one a bounded number of times; [MediaUrl.loaded]
- * resets that count. The URL lives in this composition only, never in saved state.
+ * resets that count. [refused] says that the backend does not know the file. The URL lives in this composition only, never in
+ * saved state.
  */
 @Stable
-internal class MediaUrl(val value: String?, private val onFailed: () -> Unit, private val onLoaded: () -> Unit) {
+internal class MediaUrl(val value: String?, val refused: Boolean, private val onFailed: () -> Unit, private val onLoaded: () -> Unit) {
     fun failed() = onFailed()
     fun loaded() = onLoaded()
 }
@@ -52,6 +52,7 @@ internal fun rememberMediaUrl(context: ProjectScreenContext, artifact: Artifact,
     val connection by client.state.collectAsStateWithLifecycle()
     val online = connection.status == ConnectionStatus.Ready
     var url by remember(backend, artifact.projectId, contentId) { mutableStateOf<String?>(null) }
+    var refused by remember(backend, artifact.projectId, contentId) { mutableStateOf(false) }
     var renewals by remember(backend, artifact.projectId, contentId) { mutableIntStateOf(0) }
     var failures by remember(backend, artifact.projectId, contentId) { mutableIntStateOf(0) }
     LaunchedEffect(client, artifact.projectId, contentId, enabled, online, renewals) {
@@ -64,9 +65,10 @@ internal fun rememberMediaUrl(context: ProjectScreenContext, artifact: Artifact,
                 delay(artifactRefreshDelay(signed.expiresAt, System.currentTimeMillis()))
             }
         } catch (e: CancellationException) { throw e }
+        catch (e: ClientException) { refused = e.code == "unknown_artifact" }
         catch (_: Exception) { /* The tile stays; a reconnect or a new composition tries again. */ }
     }
-    return remember(url) { MediaUrl(url, { if (failures < MEDIA_RETRY_LIMIT) { failures++; renewals++ } }, { failures = 0 }) }
+    return remember(url, refused) { MediaUrl(url, refused, { if (failures < MEDIA_RETRY_LIMIT) { failures++; renewals++ } }, { failures = 0 }) }
 }
 
 /** The memory-cache key of an artifact's picture as the slide shows it; the viewer shows it as a placeholder. */
@@ -85,35 +87,30 @@ internal fun mediaRequest(android: Context, url: String, artifact: Artifact, ful
         .apply { if (full) placeholderMemoryCacheKey(MemoryCache.Key(slideCacheKey(artifact))) }
         .build()
 
-/** Where a slide's picture is on screen, and how big the picture is, for the viewer's flight in and out. */
-internal class SlideRects {
-    class Entry(var box: Rect, var naturalWidth: Float, var naturalHeight: Float)
+/** Known shapes (width divided by height), so a picture shown before stands right from the start. */
+internal object PictureShapes {
+    private val ratios = java.util.concurrent.ConcurrentHashMap<String, Float>()
+    private fun key(artifact: Artifact) = "${artifact.projectId}:${versionKey(artifact)}"
+    fun get(artifact: Artifact): Float? = ratios[key(artifact)]
+    fun put(artifact: Artifact, ratio: Float) { ratios[key(artifact)] = ratio }
+    /** A size of the right shape, where only the shape matters. */
+    fun natural(artifact: Artifact): Pair<Float, Float>? = get(artifact)?.let { it to 1f }
+}
 
-    private val entries = HashMap<String, Entry>()
+/** Where the files' pictures are on screen, for the viewer's flight in and out. */
+internal class PictureRects {
+    private val places = HashMap<String, Rect>()
 
     fun place(id: String, coordinates: LayoutCoordinates) {
         if (!coordinates.isAttached) return
         val at = coordinates.positionOnScreen()
-        val box = Rect(at.x, at.y, coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
-        val entry = entries[id]
-        if (entry == null) entries[id] = Entry(box, 0f, 0f) else entry.box = box
+        places[id] = Rect(at.x, at.y, coordinates.size.width.toFloat(), coordinates.size.height.toFloat())
     }
 
-    fun size(id: String, width: Float, height: Float) {
-        val entry = entries[id] ?: return
-        entry.naturalWidth = width
-        entry.naturalHeight = height
-    }
+    fun forget(id: String) { places.remove(id) }
 
-    fun forget(id: String) { entries.remove(id) }
-
-    fun natural(id: String): Pair<Float, Float>? = entries[id]?.takeIf { it.naturalWidth > 0f }?.let { it.naturalWidth to it.naturalHeight }
-
-    /** The picture's rectangle on screen, or null when the slide is not composed or not in view. */
-    fun picture(id: String, screenWidth: Float, screenHeight: Float): Rect? {
-        val entry = entries[id] ?: return null
-        val box = entry.box
-        if (box.left + box.width < 0f || box.left > screenWidth || box.top + box.height < 0f || box.top > screenHeight) return null
-        return if (entry.naturalWidth > 0f) containedRect(entry.naturalWidth, entry.naturalHeight, box) else box
+    /** The picture's rectangle, or null when it is not composed or not in view. */
+    fun picture(id: String, screenWidth: Float, screenHeight: Float): Rect? = places[id]?.takeUnless {
+        it.left + it.width < 0f || it.left > screenWidth || it.top + it.height < 0f || it.top > screenHeight
     }
 }

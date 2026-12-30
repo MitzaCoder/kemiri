@@ -46,8 +46,6 @@ data class DeviceSettings(
     val taskFamilyExpansion: Map<String, Map<String, Map<String, Boolean>>> = emptyMap(),
     /** Waiting calendar dates resolve at this local wall time on this device. */
     val workDayStart: String = DEFAULT_WORK_DAY_START,
-    /** Show before/after images individually rather than as one compare slide on this device. */
-    val mediaSeparate: Boolean = false,
     /** Deploy attempts whose banner was dismissed on this device (`commit@at`), newest last. */
     val dismissedDeploys: List<String> = emptyList(),
     /** Push: what this device wants from every backend, and its FCM token. */
